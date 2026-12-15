@@ -1,0 +1,6 @@
+# Disposable guest disks, downloaded installer images, and local logs.
+/.local-vm/
+
+# Generated release media and staging outputs.
+/dist/
+/live-image-*.iso
