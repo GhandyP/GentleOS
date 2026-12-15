@@ -1,0 +1,9 @@
+# Login, compositor and PAM-backed D-Bus user session.
+greetd
+labwc
+dbus-user-session
+
+# Mesa EGL/DRI and the GPUI WebKitGTK runtime.
+libegl-mesa0
+libgl1-mesa-dri
+libwebkit2gtk-4.1-0

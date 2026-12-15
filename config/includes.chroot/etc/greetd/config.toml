@@ -1,0 +1,9 @@
+[terminal]
+# Match Debian's greetd.service and leave live-config's text VTs alone.
+vt = 7
+switch = true
+
+[default_session]
+# agreety prompts for credentials; the PAM-authenticated user runs Labwc.
+command = "/usr/sbin/agreety --cmd /usr/bin/labwc"
+user = "_greetd"

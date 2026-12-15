@@ -1,0 +1,8 @@
+#!/bin/sh
+# Labwc runs this in the logged-in user's graphical session.
+if ! command -v gentle-shell-gpui >/dev/null 2>&1; then
+    printf '%s\n' 'Debian Gentle: gentle-shell-gpui is not on PATH' >&2
+    exit 0
+fi
+
+exec gentle-shell-gpui
