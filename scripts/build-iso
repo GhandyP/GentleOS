@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+
+# Run in the disposable Debian 13 build environment, not on the host.
+root=$(CDPATH= cd -P -- "${0%/*}/.." && pwd -P)
+cd "$root"
+
+if [ "$#" -ne 0 ]; then
+    printf '%s\n' 'Usage: scripts/build-iso' >&2
+    exit 2
+fi
+
+if [ ! -x scripts/verify-gentle-artifacts ]; then
+    printf '%s\n' 'build-iso: missing executable scripts/verify-gentle-artifacts' >&2
+    exit 1
+fi
+
+# This must check the actual staged contents, not just a lock file or stamp.
+./scripts/verify-gentle-artifacts --check-staged
+lb config
+exec lb build

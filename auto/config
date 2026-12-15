@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+
+exec lb config noauto \
+    --mode debian \
+    --distribution trixie \
+    --architectures amd64 \
+    --binary-images iso-hybrid \
+    --security true \
+    --updates true \
+    --debian-installer none
