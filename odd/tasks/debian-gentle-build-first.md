@@ -21,14 +21,14 @@
 | ID | Deliverable | Specs | Depends on | Route | Status | Commit |
 |---|---|---|---|---|---|---|
 | T1 | Isolate builder and verify clean inputs | S1, S5, S9 | — | Builder | Reopened: isolation | fe964e4 (baseline) |
-| T2 | Live GPUI autostart, installed login and recovery | S3–S4, S6–S8 | — | Session | In progress: Live autostart/noroot committed; recovery pending | 4977b0a (greeter) |
+| T2 | Live GPUI autostart, installed login and recovery | S3–S4, S6–S8 | — | Session | In progress: Live autologin/noroot runtime verified; recovery pending | 4977b0a (greeter) |
 | T3 | Verify the complete shared Gentle payload | S2–S3, S9 | — | Packaging | Reopened: tree integrity | c90854c (initial gate) |
 | T4 | Capture reference ISO, manifest and provenance | S1–S5 | Original T1–T3 | Integration | Done (reference built) | — |
 | T7 | Configurable administration for one session | S3, S7 | — | Security + independent verification | Pending | — |
 | T8 | Independent update paths and rollback | S2, S8 | T3 | Packaging | Pending | — |
 | T9 | Build and exercise native Wayland runtime image | S2, S6–S9 | T3, T8 | Container | Pending | — |
 | T10 | Produce both artifacts and evidence from clean sources | S1–S9 | T1–T4, T7–T9 | Integration | Pending | — |
-| T5 | Qualify each ISO by its own digest in QEMU | S1–S9 | T4 reference; T10 revised | Acceptance | Reference FAIL security; revised pending | — |
+| T5 | Qualify each ISO by its own digest in QEMU | S1–S9 | T4 reference; T10 revised | Acceptance | v2 Live access PASS; full acceptance pending | — |
 | T6 | Qualify revised ISO on real hardware | S1–S9 | T5 revised | Hardware | Pending | — |
 
 ### Build contract
@@ -91,3 +91,4 @@
 - **L24 — 2026-12-17, user:** “continua”. Resume T2 against the console and privilege failures in L23 (Risk: item 2). The original screenshot also shows GPUI onboarding with only 1 of 4 ready: launching is not provisioning. Corrected L22 duration from the actual UTC interval (8,717 s). The reference ISO remains unchanged.
 - **L25 — User clarification (verbatim):** “mira no entiendo ? estas hablando del iso live ? pense que hablabas de cuando ya esta en una maquina , si es el live que no tenga login, pero si esta instalado en una maquina si”. Supersedes L21 for Live only. The reference fails because it prompts at Live graphical startup and allows silent root, not because a nonprivileged Live console is accessible. The installed-system requirement is separate; no disk installation is authorized. T2 route: scoped session worker, independent verification (risk item 2).
 - **L26 — 2026-12-17, user:** “puedes tu resolver todo eso”. Applied the T2 Live access controls: `LIVE_CONFIG_NOROOT="true"`; greetd drop-in ordered after `live-config.service` with wrapper; wrapper creates `/run` config with `initial_session` only for exact `boot=live` token and uid 1000, and falls back to mandatory login; base config remains login-only. 26 local tests passed. Independent verifier `mxrb8ms9-4-pdr3` timed out without a verdict (unavailable, runtime unproven). Reference ISO remains unchanged; rebuild pending.
+- **L27 — 2026-12-17, revised ISO v2 qualified (Live access):** Rebuilt `live-image-amd64.hybrid.iso` (850,395,136 bytes, SHA-256 `863f4cde4908403266aa1b609b6180002d71408c2df2cecbe72e87c05df18776`) with `LIVE_CONFIG_NOROOT=true` and greetd Live wrapper. Preserved in `dist/v2/` with SHA256SUMS, manifests, build log (lb clean 08:49:51Z to last log 09:30:45Z; 2,454 s), report and screenshots. QEMU/KVM UEFI: booted directly into GPUI without login as `user`; groups have no `sudo`; `sudo -n id` failed with `sudo: a password is required`; ACPI powerdown exited VM. GPUI onboarding remains 1 of 4 ready. Native review lineage `review-ae0e76d31a887f95` blocked by provider usage limit; independent verifier timed out. Tests: 26 local pass. T2 recovery, T7–T10 and full T5 remain pending.
