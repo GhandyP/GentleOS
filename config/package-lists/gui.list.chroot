@@ -3,7 +3,11 @@ greetd
 labwc
 dbus-user-session
 
-# Mesa EGL/DRI and the GPUI WebKitGTK runtime.
+# Mesa EGL/DRI and the GPUI/WebKitGTK runtime.
 libegl-mesa0
 libgl1-mesa-dri
 libwebkit2gtk-4.1-0
+libxkbcommon-x11-0
+libgstreamer1.0-0
+libgstreamer-plugins-base1.0-0
+fonts-dejavu-core

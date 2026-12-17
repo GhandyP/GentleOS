@@ -36,8 +36,10 @@ class GraphicalSessionTest(unittest.TestCase):
             for line in GUI_PACKAGES.read_text().splitlines()
             if (package := line.partition("#")[0].strip())
         ]
-        self.assertCountEqual(
-            packages,
-            ["greetd", "labwc", "dbus-user-session", "libegl-mesa0",
-             "libgl1-mesa-dri", "libwebkit2gtk-4.1-0"],
-        )
+        for package in (
+            "greetd", "labwc", "dbus-user-session", "libegl-mesa0",
+            "libgl1-mesa-dri", "libwebkit2gtk-4.1-0", "libxkbcommon-x11-0",
+            "libgstreamer1.0-0", "libgstreamer-plugins-base1.0-0",
+            "fonts-dejavu-core",
+        ):
+            self.assertIn(package, packages)

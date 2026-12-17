@@ -1,2 +1,4 @@
-# TLS trust for Debian and the qualified Gentle runtime.
+# Minimal Debian 13 base with kernel and administrative access for the live user.
+linux-image-amd64
 ca-certificates
+sudo
