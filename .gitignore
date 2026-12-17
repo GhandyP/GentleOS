@@ -4,3 +4,21 @@
 # Generated release media and staging outputs.
 /dist/
 /live-image-*.iso
+/config/includes.chroot/opt/gentle/
+/chroot/
+/binary/
+/.build/
+/config/binary
+/config/bootstrap
+/config/chroot
+/config/source
+/config/common
+/config/dpkg
+
+# Harness-generated local indexes and tool logs.
+/.gentle-graph/
+/.playwright-mcp/
+/skills/
+__pycache__/
+*.pyc
+/config/includes.chroot/usr/local/bin/

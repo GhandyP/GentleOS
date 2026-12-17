@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+"""Validate locked sources and stage the native subset of the Gentle Live payload."""
+
+import base64
+import binascii
+import hashlib
+import io
+import json
+import lzma
+import os
+from pathlib import Path
+import re
+import stat
+import sys
+import tarfile
+from urllib.parse import urlsplit
+import zlib
+
+
+# Local archive basename and the one exact member owned by each lock entry.
+LAYOUT = {
+    'node': ('node-v{v}-linux-x64.tar.xz', 'node-v{v}-linux-x64/bin/node'),
+    'engram': ('engram_{v}_linux_amd64.tar.gz', 'engram'),
+    'gentle-shell-gpui': ('gentle-shell-gpui-{v}-linux-x86_64.tar.gz',
+                          'gentle-shell-gpui-{v}/gentle-shell-gpui'),
+    'gentle-ai': ('gentle-ai_{v}_linux_amd64.tar.gz', 'gentle-ai'),
+    'gentle-pi': ('gentle-pi-{v}.tgz', 'package/package.json'),
+}
+DESTINATION = Path('config/includes.chroot/opt/gentle/bin')
+VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?')
+
+
+class InvalidInput(Exception):
+    pass
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f'duplicate key {key!r}')
+        result[key] = value
+    return result
+
+
+def json_object(data, label):
+    try:
+        result = json.loads(data, object_pairs_hook=unique_object)
+        if not isinstance(result, dict):
+            raise ValueError('expected a JSON object')
+    except ValueError as exc:
+        raise InvalidInput(f'{label}: {exc}') from exc
+    return result
+
+
+def read_json(path, label):
+    return json_object(path.read_bytes(), label)
+
+
+def sha512_pin(value):
+    if not isinstance(value, str) or not value.startswith('sha512-'):
+        return False
+    encoded = value.removeprefix('sha512-')
+    try:
+        raw = base64.b64decode(encoded, validate=True)
+    except (binascii.Error, ValueError):
+        return False
+    return len(raw) == 64 and base64.b64encode(raw).decode('ascii') == encoded
+
+
+def https_url(value):
+    if not isinstance(value, str) or re.search(r'[\s\\]', value):
+        return None
+    try:
+        url = urlsplit(value)
+    except ValueError:
+        return None
+    if url.scheme == 'https' and url.hostname and not (url.username or url.password or
+                                                       url.query or url.fragment):
+        return url
+    return None
+
+
+def artifact_pins(root):
+    lock = read_json(root / 'build/gentle-artifacts.lock', 'artifact lock')
+    if type(lock.get('format')) is not int or lock['format'] != 1 or lock.get('architecture') != 'amd64':
+        raise InvalidInput('artifact lock: expected format 1 for amd64')
+    pins = lock.get('artifacts')
+    if not isinstance(pins, dict) or pins.keys() != LAYOUT.keys():
+        raise InvalidInput('artifact lock: expected exactly the five Gentle artifacts')
+    for name, (archive, _) in LAYOUT.items():
+        pin = pins[name]
+        fields = {'version', 'url', 'integrity' if name == 'gentle-pi' else 'sha256'}
+        if not isinstance(pin, dict) or pin.keys() != fields or not all(isinstance(x, str) for x in pin.values()):
+            raise InvalidInput(f'{name}: invalid artifact pin')
+        version = pin['version']
+        url = https_url(pin['url'])
+        if not VERSION.fullmatch(version) or not url or url.path.rsplit('/', 1)[-1] != archive.format(v=version):
+            raise InvalidInput(f'{name}: invalid locked version or archive URL')
+        if name == 'gentle-pi':
+            if url.netloc != 'registry.npmjs.org' or url.path != f'/gentle-pi/-/{archive.format(v=version)}':
+                raise InvalidInput('gentle-pi: expected npm registry archive URL')
+            if not sha512_pin(pin['integrity']):
+                raise InvalidInput('gentle-pi: invalid SHA-512 integrity pin')
+        elif not re.fullmatch(r'[0-9a-f]{64}', pin['sha256']):
+            raise InvalidInput(f'{name}: invalid SHA-256 pin')
+    return pins
+
+
+def npm_metadata(root, pin):
+    runtime = root / 'build/gentle-runtime'
+    package = read_json(runtime / 'package.json', 'npm package.json')
+    wanted = {'gentle-pi': pin['version']}
+    if package.get('dependencies') != wanted:
+        raise InvalidInput('npm package.json: expected exact gentle-pi dependency')
+
+    lock = read_json(runtime / 'package-lock.json', 'npm package-lock.json')
+    packages = lock.get('packages')
+    if lock.get('lockfileVersion') != 3 or not isinstance(packages, dict):
+        raise InvalidInput('npm package-lock.json: expected lockfile version 3 with packages')
+    top = packages.get('')
+    if (not isinstance(top, dict) or top.get('dependencies') != wanted or
+            any(not isinstance(package.get(key), str) or package[key] != lock.get(key) or
+                package[key] != top.get(key) for key in ('name', 'version'))):
+        raise InvalidInput('npm package-lock.json: root package does not match package.json')
+    pi = packages.get('node_modules/gentle-pi')
+    if not isinstance(pi, dict) or any(pi.get(k) != pin[v] for k, v in (
+            ('version', 'version'), ('resolved', 'url'), ('integrity', 'integrity'))):
+        raise InvalidInput('npm package-lock.json: gentle-pi pin does not match artifact lock')
+    for path, entry in sorted(packages.items()):
+        if not path:
+            continue
+        url = https_url(entry.get('resolved')) if isinstance(entry, dict) else None
+        if (not path.startswith('node_modules/') or not url or url.netloc != 'registry.npmjs.org' or
+                not url.path.endswith('.tgz') or not isinstance(entry.get('version'), str) or
+                not VERSION.fullmatch(entry['version']) or not sha512_pin(entry.get('integrity'))):
+            raise InvalidInput(f'npm package-lock.json: invalid registry pin for {path}')
+    return pi
+
+
+def verified_archive(directory, name, pin):
+    archive = LAYOUT[name][0].format(v=pin['version'])
+    path = directory / archive
+    try:
+        if not stat.S_ISREG(path.lstat().st_mode):
+            raise InvalidInput(f'{name}: archive is not a regular file: {archive}')
+        data = path.read_bytes()
+    except FileNotFoundError as exc:
+        raise InvalidInput(f'{name}: missing archive {archive}') from exc
+    if name == 'gentle-pi':
+        actual = 'sha512-' + base64.b64encode(hashlib.sha512(data).digest()).decode('ascii')
+        expected = pin['integrity']
+    else:
+        actual, expected = hashlib.sha256(data).hexdigest(), pin['sha256']
+    if actual != expected:
+        raise InvalidInput(f'{name}: archive digest mismatch')
+    return data
+
+
+def exact_member(name, version, archive):
+    member = LAYOUT[name][1].format(v=version)
+    try:
+        with tarfile.open(fileobj=io.BytesIO(archive), mode='r:*') as tar:
+            matches = [entry for entry in tar if entry.name == member]
+            if (len(matches) != 1 or matches[0].type not in (tarfile.REGTYPE, tarfile.AREGTYPE) or
+                    matches[0].sparse is not None or matches[0].size <= 0):
+                raise InvalidInput(f'{name}: expected one regular nonempty member {member}')
+            with tar.extractfile(matches[0]) as source:
+                return source.read()
+    except (tarfile.TarError, EOFError, OSError, lzma.LZMAError, zlib.error) as exc:
+        raise InvalidInput(f'{name}: cannot read tar archive') from exc
+
+
+def validated_payload(root, archives):
+    pins = artifact_pins(root)
+    # Hold the actual verified bytes so the tar reader never reopens archive paths.
+    inputs = {name: verified_archive(archives, name, pins[name]) for name in LAYOUT}
+    pi = npm_metadata(root, pins['gentle-pi'])
+    manifest = json_object(exact_member('gentle-pi', pi['version'], inputs.pop('gentle-pi')),
+                           'gentle-pi: package/package.json')
+    if (manifest.get('name') != 'gentle-pi' or
+            manifest.get('bin') != {'gentle-shell': 'bin/gentle-shell.mjs'} or
+            any(manifest.get(key) != pi.get(key) for key in (
+                'version', 'bin', 'engines', 'dependencies', 'peerDependencies', 'peerDependenciesMeta'))):
+        raise InvalidInput('gentle-pi: package/package.json does not match npm metadata')
+    return {name: exact_member(name, pins[name]['version'], inputs.pop(name))
+            for name in LAYOUT if name != 'gentle-pi'}
+
+
+def check_output_path(root):
+    path = root
+    for component in DESTINATION.parts:
+        path /= component
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if not stat.S_ISDIR(mode):
+            raise InvalidInput(f'output path component is not a real directory: {path.relative_to(root)}')
+
+
+def verify_staged(path, expected, check):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        if check:
+            raise InvalidInput(f'{path.name}: staged binary is missing') from None
+        return False
+    if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or stat.S_IMODE(info.st_mode) != 0o755:
+        raise InvalidInput(f'{path.name}: staged binary must be a regular file with mode 0755')
+    if info.st_size != len(expected) or path.read_bytes() != expected:
+        raise InvalidInput(f'{path.name}: staged bytes differ from archive')
+    return True
+
+
+def run(root, archives, check):
+    payload = validated_payload(root, archives)
+    check_output_path(root)
+    dest = root / DESTINATION
+    missing = [(name, data) for name, data in payload.items() if not verify_staged(dest / name, data, check)]
+    if not missing:
+        return
+    dest.mkdir(parents=True, exist_ok=True)
+    for name, data in missing:
+        with (dest / name).open('xb') as target:
+            target.write(data)
+            os.fchmod(target.fileno(), 0o755)
+
+
+def main(args):
+    check = args[:1] == ['--check']
+    args = args[1:] if check else args
+    if len(args) != 1 or args[0].startswith('-') or not args[0]:
+        print('Usage: scripts/stage-gentle-native [--check] ARCHIVE_DIR', file=sys.stderr)
+        return 2
+    try:
+        run(Path(__file__).resolve().parents[1], Path(args[0]), check)
+    except (InvalidInput, OSError) as exc:
+        print(f'stage-gentle-native: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

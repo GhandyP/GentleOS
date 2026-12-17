@@ -1,0 +1,16 @@
+{
+  "format": 1,
+  "native": {
+    "opt/gentle/bin/node": "20cde0b1c49e2e26eb1807a4db216f18b015dd4c94e7a04fcab6b1bbaed35ec7",
+    "opt/gentle/bin/engram": "6b0142921ff3496e32561835c7645acbf61e8e49467976469f0b5b1153935a0c",
+    "opt/gentle/bin/gentle-shell-gpui": "a38946b6986653e8cd16c1393ada99d583233235b476e8f92352a7fc7812b6c0",
+    "opt/gentle/bin/gentle-ai": "df026d27dd354d8622a6ce247775bd779610390d13f3efabf7d2549920c96e00"
+  },
+  "wrappers": {
+    "node": "1a23c00bb77ff00aaa9979948ed2fb989aadd4d74e99a394e6cc8768dc764c2e",
+    "gentle-ai": "28e56104ad9686af31919a30546c05029e56edfe34b66b0ca30f9074668ae8e3",
+    "engram": "274703229fc98f532b10adf98c98dc337da783457fe7e86e6c2d05c2f979b7d3",
+    "gentle-shell-gpui": "362e6b4c46c7b29d0b3c9c15b3c1835835131174974a45e020c1192f47c2568b",
+    "gentle-shell": "af354acd7c53a2aed02c7c7cf4a342352f998eda191b0623f1c2a83606b9e79c"
+  }
+}

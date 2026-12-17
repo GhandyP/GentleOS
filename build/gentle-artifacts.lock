@@ -1,0 +1,31 @@
+{
+  "format": 1,
+  "architecture": "amd64",
+  "artifacts": {
+    "gentle-shell-gpui": {
+      "version": "0.1.35",
+      "url": "https://github.com/Gentleman-Programming/gentle-shell-gpui/releases/download/v0.1.35/gentle-shell-gpui-0.1.35-linux-x86_64.tar.gz",
+      "sha256": "3ef966d1d329155d421a6ae3d51e6434bfe51d3a026b0ddbe4a31bd921b68df7"
+    },
+    "gentle-ai": {
+      "version": "5.2.0",
+      "url": "https://github.com/Gentleman-Programming/gentle-ai/releases/download/v5.2.0/gentle-ai_5.2.0_linux_amd64.tar.gz",
+      "sha256": "da6615388351f0ace4086dd02b330eada49e1e8bbc544ffcab8243ecff51d7c0"
+    },
+    "engram": {
+      "version": "3.7.2",
+      "url": "https://github.com/Gentleman-Programming/engram/releases/download/v3.7.2/engram_3.7.2_linux_amd64.tar.gz",
+      "sha256": "8db9d5db1c1574b8b830aac4ffbe86c024014aed6b9a3f0406ac3361a152cdf0"
+    },
+    "node": {
+      "version": "24.23.0",
+      "url": "https://nodejs.org/dist/v24.23.0/node-v24.23.0-linux-x64.tar.xz",
+      "sha256": "2fc22187ff0f84142061112bb34fa8e1f5161172f0735b8aa98ba45917fa2369"
+    },
+    "gentle-pi": {
+      "version": "5.2.1",
+      "url": "https://registry.npmjs.org/gentle-pi/-/gentle-pi-5.2.1.tgz",
+      "integrity": "sha512-t6cSWs4OwWJcdtQmY0oXvE/RrwPPLSUinis80Wl+2pUSHbeTbNQHR9ca0hNneFFEqaiEOU8KMVzFIRrXl+3+kg=="
+    }
+  }
+}

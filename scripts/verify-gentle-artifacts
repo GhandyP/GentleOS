@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Refuse image assembly unless the staged Gentle payload matches the pins."""
+
+import hashlib
+import json
+from pathlib import Path
+import stat
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CHROOT = ROOT / "config/includes.chroot"
+
+
+class Mismatch(Exception):
+    pass
+
+
+def sha256(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def require_regular(path, mode=None):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        raise Mismatch(f"missing staged file: {path.relative_to(ROOT)}") from None
+    if not stat.S_ISREG(info.st_mode):
+        raise Mismatch(f"not a regular file: {path.relative_to(ROOT)}")
+    if mode is not None and stat.S_IMODE(info.st_mode) != mode:
+        raise Mismatch(f"unexpected mode on {path.relative_to(ROOT)}")
+    return info
+
+
+def check():
+    lock = json.loads((ROOT / "build/gentle-payload.lock").read_text())
+    if lock.get("format") != 1:
+        raise Mismatch("unsupported payload lock format")
+    for rel, expected in sorted(lock["native"].items()):
+        path = CHROOT / rel
+        require_regular(path, 0o755)
+        if sha256(path) != expected:
+            raise Mismatch(f"digest mismatch: {rel}")
+    runtime = CHROOT / "opt/gentle/runtime"
+    for name in ("package.json", "package-lock.json"):
+        require_regular(runtime / name)
+        if (runtime / name).read_bytes() != (ROOT / "build/gentle-runtime" / name).read_bytes():
+            raise Mismatch(f"runtime {name} differs from locked npm metadata")
+    artifact_lock = json.loads((ROOT / "build/gentle-artifacts.lock").read_text())["artifacts"]
+    pi = runtime / "node_modules/gentle-pi"
+    if not (pi / "package.json").is_file():
+        raise Mismatch("missing locked npm package: node_modules/gentle-pi")
+    pkg = json.loads((pi / "package.json").read_text())
+    if pkg.get("version") != artifact_lock["gentle-pi"]["version"]:
+        raise Mismatch("gentle-pi runtime version differs from lock")
+    native_ai = CHROOT / "opt/gentle/bin/gentle-ai"
+    local_ai = pi / (".gentle-ai/v" + artifact_lock["gentle-ai"]["version"] + "/gentle-ai")
+    require_regular(local_ai, 0o755)
+    if sha256(local_ai) != sha256(native_ai):
+        raise Mismatch("package-local Gentle AI differs from locked native binary")
+    integrity = json.loads((local_ai.parent / "integrity.json").read_text())
+    if (integrity.get("version") != artifact_lock["gentle-ai"]["version"] or
+            integrity.get("assetSha256") != artifact_lock["gentle-ai"]["sha256"] or
+            integrity.get("binarySha256") != sha256(native_ai)):
+        raise Mismatch("package-local Gentle AI integrity manifest mismatch")
+    for name, expected in sorted(lock["wrappers"].items()):
+        path = CHROOT / "usr/local/bin" / name
+        require_regular(path, 0o755)
+        if sha256(path) != expected:
+            raise Mismatch(f"wrapper differs from pinned content: {name}")
+    npm_lock = json.loads((runtime / "package-lock.json").read_text())
+    for rel, entry in sorted(npm_lock["packages"].items()):
+        if not rel:
+            continue
+        def matches(values, current):
+            if not values:
+                return True
+            allowed = [v for v in values if not v.startswith("!")]
+            denied = [v[1:] for v in values if v.startswith("!")]
+            return (not allowed or current in allowed) and current not in denied
+        if entry.get("optional") and not (
+            matches(entry.get("os"), "linux") and matches(entry.get("cpu"), "x64") and
+            matches(entry.get("libc"), "glibc")
+        ):
+            continue
+        package = runtime / rel
+        if not (package / "package.json").is_file():
+            raise Mismatch(f"missing locked npm package: {rel}")
+        if json.loads((package / "package.json").read_text()).get("version") != entry.get("version"):
+            raise Mismatch(f"locked npm package version mismatch: {rel}")
+    return 0
+
+
+def main(args):
+    if args != ["--check-staged"]:
+        print("Usage: scripts/verify-gentle-artifacts --check-staged", file=sys.stderr)
+        return 2
+    try:
+        return check()
+    except (Mismatch, OSError, ValueError, KeyError) as exc:
+        print(f"verify-gentle-artifacts: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Stage the locked npm Gentle Shell runtime and its command wrappers."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import sys
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEST = Path("config/includes.chroot/opt/gentle/runtime")
+BIN = Path("config/includes.chroot/usr/local/bin")
+WRAPPERS = {
+    "node": "exec /opt/gentle/bin/node \"$@\"\n",
+    "gentle-ai": "exec /opt/gentle/bin/gentle-ai \"$@\"\n",
+    "engram": "exec /opt/gentle/bin/engram \"$@\"\n",
+    "gentle-shell-gpui": "exec /opt/gentle/bin/gentle-shell-gpui \"$@\"\n",
+    "gentle-shell": "exec /opt/gentle/bin/node /opt/gentle/runtime/node_modules/gentle-pi/bin/gentle-shell.mjs \"$@\"\n",
+}
+
+
+class InvalidInput(Exception):
+    pass
+
+
+def digest(path):
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def validate_runtime(source):
+    for name in ("package.json", "package-lock.json"):
+        expected = (ROOT / "build/gentle-runtime" / name).read_bytes()
+        actual = (source / name).read_bytes()
+        if actual != expected:
+            raise InvalidInput(f"{name} differs from build/gentle-runtime/{name}")
+    modules = source / "node_modules"
+    if not modules.is_dir():
+        raise InvalidInput("missing node_modules")
+    pi = modules / "gentle-pi"
+    pkg = json.loads((pi / "package.json").read_text())
+    lock = json.loads((ROOT / "build/gentle-artifacts.lock").read_text())
+    pin = lock["artifacts"]["gentle-pi"]
+    if pkg.get("name") != "gentle-pi" or pkg.get("version") != pin["version"]:
+        raise InvalidInput("runtime gentle-pi does not match locked version")
+    native = ROOT / "config/includes.chroot/opt/gentle/bin/gentle-ai"
+    local = pi / ".gentle-ai" / f"v{lock['artifacts']['gentle-ai']['version']}"
+    if not native.is_file() or not (local / "gentle-ai").is_file():
+        raise InvalidInput("run stage-gentle-native first; missing Gentle AI binaries")
+    if digest(native) != digest(local / "gentle-ai"):
+        raise InvalidInput("package-local Gentle AI differs from locked release binary")
+    integrity = json.loads((local / "integrity.json").read_text())
+    if (integrity.get("version") != lock["artifacts"]["gentle-ai"]["version"] or
+            integrity.get("assetSha256") != lock["artifacts"]["gentle-ai"]["sha256"] or
+            integrity.get("binarySha256") != digest(local / "gentle-ai")):
+        raise InvalidInput("package-local Gentle AI integrity manifest does not match locks")
+
+
+def run(source):
+    if not source.is_dir():
+        raise InvalidInput("runtime source directory not found")
+    validate_runtime(source)
+    dest = ROOT / DEST
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    import subprocess
+    subprocess.run(["cp", "-a", str(source), str(dest)], check=True)
+    bins = ROOT / BIN
+    bins.mkdir(parents=True, exist_ok=True)
+    for name, body in WRAPPERS.items():
+        target = bins / name
+        target.write_text("#!/bin/sh\n" + body)
+        os.chmod(target, 0o755)
+    return 0
+
+
+def main(args):
+    if len(args) != 1 or args[0].startswith("-"):
+        print("Usage: scripts/stage-gentle-shell RUNTIME_SRC", file=sys.stderr)
+        return 2
+    try:
+        return run(Path(args[0]))
+    except (InvalidInput, OSError, ValueError, KeyError) as exc:
+        print(f"stage-gentle-shell: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
