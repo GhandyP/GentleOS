@@ -1,6 +1,6 @@
 # Debian Gentle — Build-first ODD
 
-**Goal:** Require login on Debian 13 Live, then launch Gentle Shell GPUI automatically. Ship the same verified Gentle stack as a Linux Wayland container.
+**Goal:** Start Gentle Shell GPUI without a login prompt on Debian 13 Live. Require authentication on installed systems. Ship the same verified Gentle stack as a Linux Wayland container.
 **Branch:** `feat/debian-gentle` · Delivery: ask-on-risk · Tests: `python3 -m unittest discover -s tests`. Build first, test the exact outputs. Preserve the [original ODD](debian-gentle.md) as history.
 
 ## Specs
@@ -10,7 +10,7 @@
 - **S3 — Primary interface:** “desde gentle gpui controlar toda el linux” and “obiamente que sea funcional pero que lo demas sea apartir de gentle shell gpui”
 - **S4 — Parallel GUI:** “se puede abrir otra apricacion en paralelo si fuera necesario en ese diseño ?”
 - **S5 — Delivery order:** “la idea es contruir y luego de eso probrar te parece ? ser mas rapido x100 y sin perder elementos”
-- **S6 — Single purpose:** “un debian ligero con todo para usar gentle shell gpui apenas iniciar y que todo lo que no sea para trabajar con el gentle shell gpui se descargue aparte con la terminal” · “mejor deja el login obligarotio”.
+- **S6 — Single purpose:** “un debian ligero con todo para usar gentle shell gpui apenas iniciar y que todo lo que no sea para trabajar con el gentle shell gpui se descargue aparte con la terminal” · “mira no entiendo ? estas hablando del iso live ? pense que hablabas de cuando ya esta en una maquina , si es el live que no tenga login, pero si esta instalado en una maquina si”.
 - **S7 — Delegation:** “que toda la maquina la controle la ia sea posible y que el niver de seguridad sea configurable” · “la seguridad la configure el usuario o el propio gentle shell” · “Por sesión (recomendado)”.
 - **S8 — Maintenance and recovery:** “ok entonces vamos a agregar esas recomendaciones” · “si me gusta la actualizaciones independientes”.
 - **S9 — Repeatable outputs:** “5 si y que ademas tengas la iso y la imagen de docker si alguien la quiere usar asi solo seria instalar o montar en un contenedor y usar” · “Ventana nativa en Linux con Wayland (recomendado)”.
@@ -21,7 +21,7 @@
 | ID | Deliverable | Specs | Depends on | Route | Status | Commit |
 |---|---|---|---|---|---|---|
 | T1 | Isolate builder and verify clean inputs | S1, S5, S9 | — | Builder | Reopened: isolation | fe964e4 (baseline) |
-| T2 | Mandatory login, GPUI and recovery | S3–S4, S6–S8 | — | Session | In progress: Live access and recovery | 4977b0a (greeter) |
+| T2 | Live GPUI autostart, installed login and recovery | S3–S4, S6–S8 | — | Session | In progress: Live access and recovery | 4977b0a (greeter) |
 | T3 | Verify the complete shared Gentle payload | S2–S3, S9 | — | Packaging | Reopened: tree integrity | c90854c (initial gate) |
 | T4 | Capture reference ISO, manifest and provenance | S1–S5 | Original T1–T3 | Integration | Done (reference built) | — |
 | T7 | Configurable administration for one session | S3, S7 | — | Security + independent verification | Pending | — |
@@ -34,20 +34,20 @@
 ### Build contract
 
 - **Debian:** Debian 13 `trixie`, `amd64`, latest available stable package updates at build time via official signed APT sources including `trixie-security`; keep a supported kernel, hardware support for the target, ordinary-user execution and a rescue console. No full desktop, app suite or extra GUI app in the baseline. The Live ISO is the first delivery target; physical installation and Secure Boot are separate claims.
-- **Session:** Keep the mandatory greetd/PAM login on Live. Start Labwc and unprivileged GPUI automatically only after authentication. Login does not grant administrative control to Gentle. Match only the observed GPUI window identifier for maximization. Keep multiwindow support, terminal, networking, recovery and required libraries. Install unrelated apps later via the terminal. Audit the installed package list, including recommended packages, not just explicit selections.
+- **Session:** Boot Live into Labwc and GPUI without a login prompt as an ordinary user. Keep mandatory greetd/PAM authentication before launching the installed session. Neither mode grants administration to Gentle by default. Match only the observed GPUI window identifier for maximization. Keep multiwindow support, terminal, networking, recovery and required libraries. Install unrelated apps later via the terminal. Audit the installed package list, including recommended packages, not just explicit selections.
 - **Gentle:** Include Gentle Shell GPUI, Gentle Shell (`gentle-pi`), Gentle AI and Engram with documented versions, the compatible Node.js runtime, WebKitGTK and only necessary dependencies. Leave provider authentication to the user. Do not treat a partial build or a placeholder without Gentle as the candidate. No reused guest homes, passwords, tokens or test memories in the ISO.
 - **Fast path:** Prepare the three independent inputs concurrently, build once they converge, and give the exact ISO to acceptance. Run cheap deterministic checks where the behavior is implemented (for example, invalid integrity metadata must fail), not a full VM per change. Cache downloads only if it saves time and never bypass origin verification. Record actual build durations rather than promising a speed multiplier.
 
 ### T1–T3 — Parallel construction lanes
 
 - **T1 / base & builder:** Own `auto/config`, `config/package-lists/base.list.chroot`, `scripts/build-iso` and the builder's focused tests. Define official Debian sources and a clean Debian build guest or approved isolated environment. Produce an entry point that builds from a clean checkout and fails on incomplete inputs; it must not pull from the partially installed reference VM.
-- **T2 / session:** Own `config/includes.chroot/etc/skel/.config/labwc/`, graphical session defaults, `config/package-lists/gui.list.chroot` and `tests/test_labwc_autostart.py`. Keep login, additional app windows and rescue viable even if GPUI fails. Document any maximization behavior still pending runtime evidence.
+- **T2 / session:** Own `config/includes.chroot/etc/skel/.config/labwc/`, graphical session defaults, `config/package-lists/gui.list.chroot` and `tests/test_labwc_autostart.py`. Keep Live startup, installed login, additional app windows and rescue viable even if GPUI fails. Document any maximization behavior still pending runtime evidence.
 - **T3 / Gentle artifacts:** Own `build/gentle-artifacts.lock`, `config/package-lists/gentle.list.chroot`, `scripts/verify-gentle-artifacts` and focused tests. In parallel with T1/T2, qualify upstream versions, sources, upstream verification material and redistribution constraints. At handoff use a neutral locked input contract; only then should the parent wire artifact staging into `live-build`. Do not replace unknown provenance with an invented checksum or an unpinned download.
 
 ### T4–T6 — Integrate, build, then test
 
 1. **T4 — Reference.** Preserve the existing build attempt, its log, duration, versions and digest if successful. It predates S6–S9. Do not treat a privileged builder with the workspace mounted writable as isolated. Inspect the image for unintended inputs before booting; record failures without substituting a partial image.
-2. **T5 — Test the image.** Boot each exact ISO in a fresh QEMU/KVM UEFI VM with no reference disk. Verify that the greeter rejects invalid credentials, login is mandatory, logout returns to the greeter and successful login starts GPUI automatically without root. Check maximization, a second window, terminal, built-in browsing, user-provided provider setup, Engram across agent restarts, security repositories, T2 recovery and T7 permissions. Do not promise Live persistence. Rebuild after fixes; never transfer a pass to another digest.
+2. **T5 — Test the image.** Boot each exact ISO in a fresh QEMU/KVM UEFI VM with no reference disk. Verify that Live opens GPUI without login as an ordinary user and that silent elevation fails on both the graphical session and the rescue console. Separately, on a future installed system, verify mandatory login, rejection of invalid credentials, GPUI startup after successful login and return to the greeter on logout. Live boot cannot prove installed behavior. Check maximization, a second window, terminal, built-in browsing, user-provided provider setup, Engram across agent restarts, security repositories, T2 recovery and T7 permissions. Do not promise Live persistence. Rebuild after fixes; never transfer a pass to another digest.
 3. **T6 — Test hardware.** Boot from USB on a reference machine, subject to explicit USB write authorization; do not touch its internal disk. Verify graphics, input, networking and Gentle startup. Capture results by hardware model and the final artifact checksum. Publishing and physical installation are separate decisions.
 
 ### Revised acceptance criteria (not yet implemented)
@@ -89,3 +89,4 @@
 
 - **L23 — Reference QEMU qualification (2026-12-17):** Booted the reference ISO in QEMU/KVM UEFI (OVMF, 3 GiB, no disk). UEFI menu and kernel 6.12.122 booted; greetd required login on tty7; `user`/`live` started labwc + GPUI as `user`. Screenshots and report saved in `dist/reference/qemu-01-gpui-login.png`, `qemu-02-terminal-autologin-sudo.png`, `qemu-report.md`. Critical failure against revised S6/S7: tty2 has automatic login as `user` and `sudo -n id` returns root (stock live-config + sudo). QEMU shut down cleanly after `sudo poweroff`. T5 remains pending for the revised ISO.
 - **L24 — 2026-12-17, user:** “continua”. Resume T2 against the console and privilege failures in L23 (Risk: item 2). The original screenshot also shows GPUI onboarding with only 1 of 4 ready: launching is not provisioning. Corrected L22 duration from the actual UTC interval (8,717 s). The reference ISO remains unchanged.
+- **L25 — User clarification (verbatim):** “mira no entiendo ? estas hablando del iso live ? pense que hablabas de cuando ya esta en una maquina , si es el live que no tenga login, pero si esta instalado en una maquina si”. Supersedes L21 for Live only. The reference fails because it prompts at Live graphical startup and allows silent root, not because a nonprivileged Live console is accessible. The installed-system requirement is separate; no disk installation is authorized. T2 route: scoped session worker, independent verification (risk item 2).
