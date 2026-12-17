@@ -14,6 +14,16 @@
 /config/source
 /config/common
 /config/dpkg
+/cache/
+/config/hooks/
+/config/package-lists/live.list.chroot
+/binary.modified_timestamps
+/chroot.files
+/chroot.packages.install
+/chroot.packages.live
+/live-image-amd64.contents
+/live-image-amd64.files
+/live-image-amd64.packages
 
 # Harness-generated local indexes and tool logs.
 /.gentle-graph/

@@ -5,5 +5,6 @@ switch = true
 
 [default_session]
 # agreety prompts for credentials; the PAM-authenticated user runs Labwc.
+# Base file never autologins: on verified Live boot the wrapper creates /run config.
 command = "/usr/sbin/agreety --cmd /usr/bin/labwc"
 user = "_greetd"

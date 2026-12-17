@@ -1,0 +1,25 @@
+#!/bin/sh
+# Automatic unprivileged GPUI only on an actual Debian Live boot.
+# Installed and unrecognized boots use the base config (mandatory login).
+ROOT=${GENTLE_ROOT:-}
+live=false
+for word in $(tr '\0' ' ' < "${ROOT}/proc/cmdline" 2>/dev/null); do
+    case "$word" in
+        boot=live|boot=live,*) live=true ;;
+    esac
+done
+if [ "$live" != true ]; then
+    exec "${ROOT}/usr/sbin/greetd" --config "${ROOT}/etc/greetd/config.toml"
+fi
+username=$(awk -F: '$3 == 1000 {print $1; exit}' "${ROOT}/etc/passwd" 2>/dev/null)
+base="${ROOT}/etc/greetd/config.toml"
+runtime="${ROOT}/run/greetd/config.toml"
+if [ -n "$username" ] && [ -f "$base" ] && \
+   ! grep -Eq '^[[:space:]]*\[initial_session\]' "$base" && \
+   mkdir -p "${ROOT}/run/greetd" && cp "$base" "$runtime" && \
+   printf '\n[initial_session]\ncommand = "/usr/bin/labwc"\nuser = "%s"\n' "$username" >> "$runtime"; then
+    exec "${ROOT}/usr/sbin/greetd" --config "$runtime"
+fi
+# Missing Live account, failed runtime setup or predeclared initial_session:
+# mandatory login.
+exec "${ROOT}/usr/sbin/greetd" --config "$base"
