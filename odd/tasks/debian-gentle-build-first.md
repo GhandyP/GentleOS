@@ -28,7 +28,7 @@
 | T8 | Independent update paths and rollback | S2, S8 | T3 | Packaging | Pending | — |
 | T9 | Build and exercise native Wayland runtime image | S2, S6–S9 | T3, T8 | Container | Pending | — |
 | T10 | Produce both artifacts and evidence from clean sources | S1–S9 | T1–T4, T7–T9 | Integration | Pending | — |
-| T5 | Qualify each ISO by its own digest in QEMU | S1–S9 | T4 reference; T10 revised | Acceptance | Pending | — |
+| T5 | Qualify each ISO by its own digest in QEMU | S1–S9 | T4 reference; T10 revised | Acceptance | Reference FAIL security; revised pending | — |
 | T6 | Qualify revised ISO on real hardware | S1–S9 | T5 revised | Hardware | Pending | — |
 
 ### Build contract
@@ -86,3 +86,5 @@
 - **L20 — 2026-12-16, choices:** “Por sesión (recomendado)” · “Directo a GPUI sin privilegios (recomendado)” · “Ventana nativa en Linux con Wayland (recomendado)”. T4 installed the base and reached kernel downloads. The reference remains separate from the revision. Earlier independent builder verification timed out; review and full-tree checks remain unproven. Keep security, packaging and delivery in separate review units (forecast over 400 authored lines).
 - **L21 — User correction (verbatim):** “mejor deja el login obligarotio”. Supersedes only the direct-login choice in L20. Keep mandatory graphical authentication followed by automatic GPUI startup. Three static graphical-session tests passed; runtime verification remains pending.
 - **L22 — Reference ISO built (2026-12-17):** Original container 83926fd65e0e exited 0 after the Docker client timeout; `lb build` completed successfully. Preserved `dist/reference/live-image-amd64.hybrid.iso` (850,395,136 bytes, SHA-256 `5ae69ea48f6ec537c0fbb659df24854e47324304300b647f83bb6cfc96a832c3`), `dist/reference/SHA256SUMS`, `gentle-versions.txt`, `filesystem.packages` (635 packages), `build-metadata.json` and compressed complete Docker log. ISO reports BIOS+UEFI El Torito boot entries. SHA-256, chroot native/wrapper payload hashes and 23 local tests verified; QEMU boot not yet run. Build duration 14,717 s (lb config 00:25:41Z to completion 02:50:58Z). Reference predates T7–T10. Builder isolation still unproven.
+
+- **L23 — Reference QEMU qualification (2026-12-17):** Booted the reference ISO in QEMU/KVM UEFI (OVMF, 3 GiB, no disk). UEFI menu and kernel 6.12.122 booted; greetd required login on tty7; `user`/`live` started labwc + GPUI as `user`. Screenshots and report saved in `dist/reference/qemu-01-gpui-login.png`, `qemu-02-terminal-autologin-sudo.png`, `qemu-report.md`. Critical failure against revised S6/S7: tty2 has automatic login as `user` and `sudo -n id` returns root (stock live-config + sudo). QEMU shut down cleanly after `sudo poweroff`. T5 remains pending for the revised ISO.
