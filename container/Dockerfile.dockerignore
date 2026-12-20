@@ -1,0 +1,13 @@
+*
+!config
+!config/includes.chroot
+!config/includes.chroot/opt
+!config/includes.chroot/opt/gentle
+!config/includes.chroot/opt/gentle/bin
+!config/includes.chroot/opt/gentle/bin/**
+!config/includes.chroot/opt/gentle/runtime
+!config/includes.chroot/opt/gentle/runtime/**
+!config/includes.chroot/usr
+!config/includes.chroot/usr/local
+!config/includes.chroot/usr/local/bin
+!config/includes.chroot/usr/local/bin/**

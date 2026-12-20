@@ -1,0 +1,24 @@
+#!/bin/sh
+# Launch the Debian Gentle runtime image as the current non-root user against
+# the host's existing Wayland display. Never grants host administration.
+set -eu
+
+image=${GENTLE_IMAGE:-debian-gentle:runtime}
+runtime=${XDG_RUNTIME_DIR:-}
+display=${WAYLAND_DISPLAY:-wayland-0}
+if [ -z "$runtime" ] || [ ! -S "$runtime/$display" ]; then
+    printf '%s\n' "launch: no Wayland socket at ${runtime:-$XDG_RUNTIME_DIR}/$display; run from a Wayland session and check WAYLAND_DISPLAY" >&2
+    exit 2
+fi
+
+data=${GENTLE_DATA_HOME:-${XDG_DATA_HOME:-$HOME/.local/share}/debian-gentle}
+mkdir -p "$data"
+
+exec docker run --rm --interactive \
+    --user "$(id -u):$(id -g)" \
+    --env HOME=/data \
+    --env XDG_RUNTIME_DIR=/run/gentle-wayland \
+    --env WAYLAND_DISPLAY=wayland-0 \
+    --volume "$runtime/$display:/run/gentle-wayland/wayland-0" \
+    --volume "$data:/data" \
+    "$image" "$@"
