@@ -5,4 +5,4 @@ if ! command -v gentle-shell-gpui >/dev/null 2>&1; then
     exit 0
 fi
 
-exec gentle-shell-gpui
+exec /usr/lib/gentle/start-gpui

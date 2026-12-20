@@ -1,0 +1,53 @@
+#!/bin/sh
+# Supervise Gentle Shell GPUI inside the Labwc session: restart bounded crashes,
+# respect a deliberate clean exit, and leave Labwc/rescue available if it cannot start.
+set -u
+
+gpui=${GENTLE_GPUI_BIN:-gentle-shell-gpui}
+limit=${GENTLE_RESTART_LIMIT:-3}
+window=${GENTLE_RESTART_WINDOW:-60}
+delay=${GENTLE_RESTART_DELAY:-2}
+state=${GENTLE_STATE_DIR:-${XDG_RUNTIME_DIR:-/tmp}/gentle-gpui-$(id -u)}
+
+trap 'exit 0' TERM INT HUP
+
+if ! mkdir -p "$state" 2>/dev/null; then
+    printf '%s\n' 'Debian Gentle: could not create GPUI state directory; running GPUI once.' >&2
+    exec "$gpui"
+fi
+
+crashes="$state/crashes"
+
+while :; do
+    "$gpui"
+    status=$?
+    if [ "$status" -eq 0 ]; then
+        exit 0
+    fi
+
+    now=$(date +%s)
+    count=0
+    recent="$state/recent.$$"
+    : > "$recent"
+    if [ -f "$crashes" ]; then
+        while IFS= read -r timestamp; do
+            case "$timestamp" in
+                ''|*[!0-9]*) continue ;;
+            esac
+            if [ $((now - timestamp)) -lt "$window" ]; then
+                printf '%s\n' "$timestamp" >> "$recent"
+                count=$((count + 1))
+            fi
+        done < "$crashes"
+    fi
+
+    if [ "$count" -ge "$limit" ]; then
+        rm -f "$recent"
+        printf 'Debian Gentle: Gentle Shell exited unexpectedly %s times within %s seconds; not restarting. Labwc and the rescue console remain available.\n' "$((count + 1))" "$window" >&2
+        exit 1
+    fi
+
+    printf '%s\n' "$now" >> "$recent"
+    mv "$recent" "$crashes"
+    sleep "$delay"
+done
