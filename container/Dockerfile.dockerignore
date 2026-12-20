@@ -5,6 +5,8 @@
 !config/includes.chroot/opt/gentle
 !config/includes.chroot/opt/gentle/bin
 !config/includes.chroot/opt/gentle/bin/**
+!config/includes.chroot/opt/gentle/lib
+!config/includes.chroot/opt/gentle/lib/**
 !config/includes.chroot/opt/gentle/runtime
 !config/includes.chroot/opt/gentle/runtime/**
 !config/includes.chroot/usr

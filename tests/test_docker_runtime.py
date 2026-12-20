@@ -21,6 +21,7 @@ class DockerRuntimeTest(unittest.TestCase):
         for unwanted in ("greetd", "labwc", "sudo", "docker.io", "live-build"):
             self.assertNotIn(unwanted, text)
         self.assertIn("COPY config/includes.chroot/opt/gentle/bin/ /opt/gentle/bin/", text)
+        self.assertIn("COPY config/includes.chroot/opt/gentle/lib/ /opt/gentle/lib/", text)
         self.assertIn("COPY config/includes.chroot/opt/gentle/runtime/ /opt/gentle/runtime/", text)
         self.assertIn('ENTRYPOINT ["/usr/local/bin/gentle-shell-gpui"]', text)
         self.assertNotIn("--privileged", text)
@@ -29,6 +30,7 @@ class DockerRuntimeTest(unittest.TestCase):
         text = IGNORE.read_text()
         self.assertEqual(text.splitlines()[0], "*")
         self.assertIn("!config/includes.chroot/opt/gentle/bin/**", text)
+        self.assertIn("!config/includes.chroot/opt/gentle/lib/**", text)
         self.assertIn("!config/includes.chroot/opt/gentle/runtime/**", text)
         self.assertIn("!config/includes.chroot/usr/local/bin/**", text)
         self.assertNotIn(".local-vm", text)

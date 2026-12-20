@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""Stage the npm CLI bundled in the locked Node archive and its wrappers."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import sys
+import tarfile
+
+
+ROOT = Path(__file__).resolve().parents[1]
+DEST = Path("config/includes.chroot/opt/gentle/lib/node_modules/npm")
+BIN = Path("config/includes.chroot/usr/local/bin")
+WRAPPERS = {
+    "npm": "exec /opt/gentle/bin/node /opt/gentle/lib/node_modules/npm/bin/npm-cli.js \"$@\"\n",
+    "npx": "exec /opt/gentle/bin/node /opt/gentle/lib/node_modules/npm/bin/npx-cli.js \"$@\"\n",
+}
+VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+
+
+class InvalidInput(Exception):
+    pass
+
+
+def node_pin(root):
+    lock = json.loads((root / "build/gentle-artifacts.lock").read_text())
+    node = lock.get("artifacts", {}).get("node", {})
+    version, digest = node.get("version"), node.get("sha256")
+    if not isinstance(version, str) or not VERSION.fullmatch(version):
+        raise InvalidInput("artifact lock: invalid node version")
+    if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+        raise InvalidInput("artifact lock: invalid node digest")
+    return version, digest
+
+
+def read_npm_members(archive_path, version, want_digest):
+    try:
+        info = archive_path.lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise InvalidInput("node archive is not a regular file")
+        data = archive_path.read_bytes()
+    except FileNotFoundError as exc:
+        raise InvalidInput(f"missing node archive {archive_path.name}") from exc
+    if hashlib.sha256(data).hexdigest() != want_digest:
+        raise InvalidInput("node archive digest mismatch")
+    prefix = f"node-v{version}-linux-x64/lib/node_modules/npm/"
+    members = {}
+    try:
+        with tarfile.open(fileobj=__import__("io").BytesIO(data), mode="r:xz") as tar:
+            for entry in tar:
+                if not entry.name.startswith(prefix):
+                    continue
+                rel = entry.name[len(prefix):].rstrip("/")
+                if not rel:
+                    continue
+                parts = rel.split("/")
+                if rel.startswith("/") or any(part in ("", ".", "..") for part in parts):
+                    raise InvalidInput(f"unsafe npm member path: {entry.name}")
+                if entry.issym() or entry.islnk():
+                    raise InvalidInput(f"npm tree contains symlink: {entry.name}")
+                if entry.isdir():
+                    members[rel] = ("dir", b"")
+                elif entry.isreg():
+                    with tar.extractfile(entry) as source:
+                        content = source.read()
+                    mode = 0o755 if entry.mode & 0o111 else 0o644
+                    members[rel] = ("file", content, mode)
+                else:
+                    raise InvalidInput(f"unsupported npm member: {entry.name}")
+    except (tarfile.TarError, EOFError, OSError) as exc:
+        raise InvalidInput("cannot read node archive") from exc
+    if "bin/npm-cli.js" not in members or "bin/npx-cli.js" not in members:
+        raise InvalidInput("node archive is missing npm/npx CLI entry points")
+    return members
+
+
+def ensure_dir(root, rel):
+    path = root
+    for part in Path(rel).parts:
+        path /= part
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            path.mkdir()
+            continue
+        if not stat.S_ISDIR(mode):
+            raise InvalidInput(f"output path component is not a directory: {path.relative_to(root)}")
+    return root / rel
+
+
+def write_wrappers(root, check):
+    bins = root / BIN
+    if not check:
+        ensure_dir(root, BIN)
+    for name, body in WRAPPERS.items():
+        target = bins / name
+        expected = ("#!/bin/sh\n" + body).encode()
+        try:
+            info = target.lstat()
+        except FileNotFoundError:
+            info = None
+        if info is not None:
+            if not stat.S_ISREG(info.st_mode):
+                raise InvalidInput(f"{name}: wrapper is not a regular file")
+            if info.st_mode & 0o777 != 0o755 or target.read_bytes() != expected:
+                raise InvalidInput(f"{name}: wrapper differs from expected")
+            continue
+        if check:
+            raise InvalidInput(f"{name}: wrapper is missing")
+        target.write_bytes(expected)
+        os.chmod(target, 0o755)
+
+
+def staged_files(root):
+    dest = root / DEST
+    if not dest.exists():
+        return None
+    found = {}
+    for base, dirs, files in os.walk(dest):
+        base_path = Path(base)
+        for name in dirs:
+            p = base_path / name
+            if p.is_symlink():
+                raise InvalidInput(f"staged npm contains symlink: {p.relative_to(dest)}")
+            found[str(p.relative_to(dest))] = ("dir", b"")
+        for name in files:
+            p = base_path / name
+            if p.is_symlink() or not p.is_file():
+                raise InvalidInput(f"staged npm entry is not a regular file: {p.relative_to(dest)}")
+            found[str(p.relative_to(dest))] = ("file", p.read_bytes(), stat.S_IMODE(p.stat().st_mode))
+    return found
+
+
+def verify_staged(root, members):
+    staged = staged_files(root)
+    if staged is None:
+        raise InvalidInput("staged npm directory is missing")
+    for rel in sorted(set(staged) - set(members)):
+        if staged[rel][0] != "dir" or not any(name.startswith(rel + "/") for name in members):
+            raise InvalidInput(f"unexpected staged npm entry: {rel}")
+    for rel in sorted(members):
+        if rel not in staged:
+            raise InvalidInput(f"missing staged npm entry: {rel}")
+        want, got = members[rel], staged[rel]
+        if want[0] != got[0] or (want[0] == "file" and want[1] != got[1]):
+            raise InvalidInput(f"staged npm entry differs: {rel}")
+        if want[0] == "file" and want[2] != got[2]:
+            raise InvalidInput(f"staged npm mode differs: {rel}")
+
+
+def stage(root, members):
+    ensure_dir(root, DEST.parent.parent.parent.parent)
+    dest = root / DEST
+    if dest.exists():
+        if dest.is_symlink() or not dest.is_dir():
+            raise InvalidInput("staged npm destination is not a directory")
+        shutil.rmtree(dest)
+    ensure_dir(root, DEST.parent)
+    for rel, item in sorted(members.items()):
+        target = dest / rel
+        if item[0] == "dir":
+            ensure_dir(root, DEST / rel)
+            continue
+        ensure_dir(root, DEST / Path(rel).parent)
+        target.write_bytes(item[1])
+        os.chmod(target, item[2])
+
+
+def run(root, archives, check):
+    version, digest = node_pin(root)
+    members = read_npm_members(archives / f"node-v{version}-linux-x64.tar.xz", version, digest)
+    if check:
+        verify_staged(root, members)
+    else:
+        stage(root, members)
+    write_wrappers(root, check)
+
+
+def main(args):
+    check = args[:1] == ["--check"]
+    args = args[1:] if check else args
+    if len(args) != 1 or not args[0] or args[0].startswith("-"):
+        print("Usage: scripts/stage-node-npm [--check] ARCHIVE_DIR", file=sys.stderr)
+        return 2
+    try:
+        run(ROOT, Path(args[0]), check)
+    except (InvalidInput, OSError, ValueError, KeyError, json.JSONDecodeError) as exc:
+        print(f"stage-node-npm: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

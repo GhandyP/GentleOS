@@ -29,6 +29,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 
 COPY config/includes.chroot/opt/gentle/bin/ /opt/gentle/bin/
+COPY config/includes.chroot/opt/gentle/lib/ /opt/gentle/lib/
 COPY config/includes.chroot/opt/gentle/runtime/ /opt/gentle/runtime/
 COPY config/includes.chroot/usr/local/bin/ /usr/local/bin/
 RUN chmod 0755 /opt/gentle/bin/* /usr/local/bin/*
