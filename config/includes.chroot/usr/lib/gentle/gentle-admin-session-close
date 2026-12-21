@@ -1,0 +1,32 @@
+#!/bin/sh
+# PAM session hook: on logout/login, drop grants and end managed jobs.
+set -eu
+ROOT=${GENTLE_ADMIN_ROOT:-}
+if [ -z "$ROOT" ] && [ "$(id -u)" -ne 0 ]; then
+    exit 0
+fi
+case "${PAM_TYPE:-}" in
+    open_session|close_session) ;;
+    *) exit 0 ;;
+esac
+user=${PAM_USER:-}
+case "$user" in
+    ''|*[!A-Za-z0-9._-]*) exit 0 ;;
+esac
+uid_num=$(id -u "$user" 2>/dev/null) || exit 0
+state_dir="${ROOT}/run/gentle-admin"
+state="${state_dir}/${uid_num}.state"
+jobs="${state_dir}/${uid_num}.jobs"
+if [ -f "$jobs" ]; then
+    while IFS= read -r pid; do
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
+        kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+    done < "$jobs"
+    sleep 1
+    while IFS= read -r pid; do
+        case "$pid" in ''|*[!0-9]*) continue ;; esac
+        kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+    done < "$jobs"
+fi
+rm -f "$state" "$jobs"
+exit 0

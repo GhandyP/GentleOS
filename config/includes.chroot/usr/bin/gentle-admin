@@ -1,0 +1,4 @@
+#!/bin/sh
+# User-facing broker wrapper: sudoers only permits the fixed subcommands;
+# grants still require a local console CONFIRM, revoke always lowers the ceiling.
+exec sudo -n /usr/lib/gentle/gentle-admin "$@"

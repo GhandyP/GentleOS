@@ -1,0 +1,3 @@
+# Gentle admin broker: fixed subcommands only; the broker enforces local
+# console confirmation before any grant and kills managed jobs on revoke.
+user ALL=(root) NOPASSWD: /usr/lib/gentle/gentle-admin status, /usr/lib/gentle/gentle-admin grant once, /usr/lib/gentle/gentle-admin grant full, /usr/lib/gentle/gentle-admin revoke, /usr/lib/gentle/gentle-admin exec

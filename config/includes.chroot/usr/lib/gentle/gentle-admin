@@ -1,0 +1,164 @@
+#!/bin/sh
+# Session-scoped, user-confirmed administration broker for Debian Gentle.
+# Ordinary mode by default. Raising the ceiling requires a local console
+# confirmation; lowering it (revoke) is always allowed and kills managed jobs.
+set -eu
+
+ROOT=${GENTLE_ADMIN_ROOT:-}
+STATE_DIR="${ROOT}/run/gentle-admin"
+UID_NUM=$(id -u)
+STATE="${STATE_DIR}/${UID_NUM}.state"
+JOBS="${STATE_DIR}/${UID_NUM}.jobs"
+TEST_MODE=false
+if [ -n "${GENTLE_ADMIN_ROOT:-}" ]; then
+    TEST_MODE=true
+fi
+
+fail() {
+    printf 'gentle-admin: %s\n' "$*" >&2
+    exit 1
+}
+
+require_root() {
+    if [ "$TEST_MODE" != true ] && [ "$(id -u)" -ne 0 ]; then
+        fail "must run as root through the local admin broker"
+    fi
+}
+
+boot_id() {
+    if [ -r /proc/sys/kernel/random/boot_id ]; then
+        cat /proc/sys/kernel/random/boot_id
+    else
+        printf ''
+    fi
+}
+
+read_confirmation() {
+    mode=$1
+    if [ "$TEST_MODE" = true ]; then
+        IFS= read -r answer || answer=
+    else
+        tty_name=$(tty < /dev/tty 2>/dev/null || true)
+        case "$tty_name" in
+            /dev/tty[0-9]*) ;;
+            *) fail "local console confirmation required (run from a local terminal)" ;;
+        esac
+        printf 'Gentle admin: type CONFIRM to grant %s administration to this session: ' "$mode" > /dev/tty
+        IFS= read -r answer < /dev/tty || answer=
+    fi
+    [ "$answer" = "CONFIRM" ] || fail "confirmation rejected; ordinary mode unchanged"
+}
+
+grant() {
+    mode=$1
+    case "$mode" in once|full) ;; *) fail "unknown grant mode: $mode" ;; esac
+    require_root
+    read_confirmation "$mode"
+    mkdir -p "$STATE_DIR"
+    chmod 0700 "$STATE_DIR"
+    tmp="${STATE}.tmp.$$"
+    printf 'mode=%s\nboot=%s\ngranted=%s\n' "$mode" "$(boot_id)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" > "$tmp"
+    chmod 0600 "$tmp"
+    mv -f "$tmp" "$STATE"
+    : > "$JOBS"
+    chmod 0600 "$JOBS"
+    printf 'granted %s administration for this session\n' "$mode"
+}
+
+revoke() {
+    require_root
+    mkdir -p "$STATE_DIR"
+    if [ -f "$JOBS" ]; then
+        while IFS= read -r pid; do
+            case "$pid" in ''|*[!0-9]*) continue ;; esac
+            kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null || true
+        done < "$JOBS"
+        sleep 1
+        while IFS= read -r pid; do
+            case "$pid" in ''|*[!0-9]*) continue ;; esac
+            kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null || true
+        done < "$JOBS"
+    fi
+    rm -f "$STATE" "$JOBS"
+    printf 'revoked: ordinary mode\n'
+}
+
+status() {
+    if [ ! -f "$STATE" ]; then
+        printf 'ordinary\n'
+        return 0
+    fi
+    mode=unknown
+    while IFS='=' read -r key value; do
+        case "$key" in mode) mode=$value ;; esac
+    done < "$STATE"
+    printf 'delegated=%s mode=%s session=%s\n' "$mode" "$mode" "$UID_NUM"
+}
+
+exec_admin() {
+    require_root
+    [ -f "$STATE" ] || fail "ordinary mode: no administration grant"
+    mode=""
+    saved_boot=""
+    while IFS='=' read -r key value; do
+        case "$key" in
+            mode) mode=$value ;;
+            boot) saved_boot=$value ;;
+        esac
+    done < "$STATE"
+    case "$mode" in once|full) ;; *) fail "invalid grant state" ;; esac
+    current_boot=$(boot_id)
+    if [ -n "$saved_boot" ] && [ -n "$current_boot" ] && [ "$saved_boot" != "$current_boot" ]; then
+        rm -f "$STATE" "$JOBS"
+        fail "grant expired (different boot)"
+    fi
+    if [ "$mode" = once ]; then
+        # Consume atomically before running the command.
+        if ! mv "$STATE" "${STATE}.consumed.$$" 2>/dev/null; then
+            fail "grant already consumed"
+        fi
+        rm -f "${STATE}.consumed.$$"
+    fi
+    command_text=$(cat)
+    [ -n "$command_text" ] || fail "no command supplied on stdin"
+    mkdir -p "$STATE_DIR"
+    setsid /bin/sh -c "$command_text" &
+    child=$!
+    if [ -f "$JOBS" ]; then
+        printf '%s\n' "$child" >> "$JOBS"
+    else
+        printf '%s\n' "$child" > "$JOBS"
+        chmod 0600 "$JOBS"
+    fi
+    rc=0
+    wait "$child" || rc=$?
+    if [ -f "$JOBS" ]; then
+        tmp="${JOBS}.tmp.$$"
+        grep -vx "$child" "$JOBS" > "$tmp" 2>/dev/null || true
+        mv -f "$tmp" "$JOBS" 2>/dev/null || true
+    fi
+    exit "$rc"
+}
+
+[ "$#" -ge 1 ] || fail "usage: gentle-admin status|grant once|grant full|revoke|exec"
+cmd=$1
+shift
+case "$cmd" in
+    status)
+        [ "$#" -eq 0 ] || fail "usage: gentle-admin status"
+        status
+        ;;
+    grant)
+        [ "$#" -eq 1 ] || fail "usage: gentle-admin grant once|full"
+        grant "$1"
+        ;;
+    revoke)
+        [ "$#" -eq 0 ] || fail "usage: gentle-admin revoke"
+        revoke
+        ;;
+    exec)
+        [ "$#" -eq 0 ] || fail "usage: gentle-admin exec (command on stdin)"
+        exec_admin
+        ;;
+    *) fail "unknown command: $cmd" ;;
+esac

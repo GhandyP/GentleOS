@@ -17,5 +17,8 @@ fi
 
 # This must check the actual staged contents, not just a lock file or stamp.
 ./scripts/verify-gentle-artifacts --check-staged
+if [ -f config/includes.chroot/etc/sudoers.d/gentle-admin ]; then
+    /bin/chmod 0440 config/includes.chroot/etc/sudoers.d/gentle-admin
+fi
 lb config
 exec lb build
