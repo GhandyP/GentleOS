@@ -1,0 +1,330 @@
+#!/bin/sh
+# Independent update channels for Debian Gentle.
+# - gpui: bin/gentle-shell-gpui
+# - runtime: bin/node, bin/gentle-ai, bin/engram, runtime/*, lib/*
+# - debian: APT security updates (no package downgrade transaction)
+# Only /opt/gentle and /var/lib/gentle/updates are changed; user data is untouched.
+set -eu
+
+ROOT=${GENTLE_UPDATE_ROOT:-}
+STATE="${ROOT}/var/lib/gentle/updates"
+PAYLOAD="${ROOT}/opt/gentle"
+APT_GET=${GENTLE_UPDATE_APT_GET:-apt-get}
+LOCK=""
+
+usage() {
+    cat >&2 <<'EOF'
+Usage:
+  gentle-update status
+  gentle-update verify <channel> <bundle-dir>
+  gentle-update apply <channel> <bundle-dir>
+  gentle-update rollback <channel>
+  gentle-update debian-check
+  gentle-update debian-apply
+Channels: gpui, runtime, debian
+EOF
+    exit 2
+}
+
+fail() {
+    printf 'gentle-update: %s\n' "$*" >&2
+    exit 1
+}
+
+require_root() {
+    if [ -z "${GENTLE_UPDATE_ROOT:-}" ] && [ "$(id -u)" -ne 0 ]; then
+        fail "must run as root (use sudo)"
+    fi
+}
+
+cleanup() {
+    if [ -n "$LOCK" ] && [ -d "$LOCK" ]; then
+        rmdir "$LOCK" 2>/dev/null || true
+    fi
+}
+trap cleanup EXIT HUP INT TERM
+
+safe_version() {
+    case "$1" in
+        ''|*[!A-Za-z0-9._+-]*) return 1 ;;
+    esac
+    [ "${#1}" -le 80 ]
+}
+
+safe_relpath() {
+    case "$1" in
+        ''|/*|*/../*|*/..|../*|..|*//*|*/./*|*/.|./*) return 1 ;;
+    esac
+    case "$1" in
+        *[!A-Za-z0-9._/@+-]*) return 1 ;;
+    esac
+    return 0
+}
+
+channel_allows() {
+    channel=$1 path=$2
+    case "$channel:$path" in
+        gpui:bin/gentle-shell-gpui) return 0 ;;
+        runtime:bin/node|runtime:bin/gentle-ai|runtime:bin/engram|runtime:runtime/*|runtime:lib/*) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+parse_manifest() {
+    bundle=$1 expected_channel=$2
+    manifest="${bundle}/manifest"
+    [ -f "$manifest" ] && [ ! -L "$manifest" ] || fail "missing manifest in bundle"
+    channel=""
+    version=""
+    file_count=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            channel=*)
+                [ -z "$channel" ] || fail "duplicate channel in manifest"
+                channel=${line#channel=}
+                ;;
+            version=*)
+                [ -z "$version" ] || fail "duplicate version in manifest"
+                version=${line#version=}
+                ;;
+            'file '*)
+                set -- $line
+                [ "$#" -eq 3 ] || fail "malformed file line in manifest"
+                rel=$2 digest=$3
+                safe_relpath "$rel" || fail "unsafe path in manifest: $rel"
+                channel_allows "$expected_channel" "$rel" || fail "path not allowed for ${expected_channel}: $rel"
+                case "$digest" in
+                    *[!0-9a-f]*|'') fail "invalid digest for $rel" ;;
+                esac
+                [ "${#digest}" -eq 64 ] || fail "invalid digest length for $rel"
+                printf '%s %s\n' "$digest" "$rel"
+                file_count=$((file_count + 1))
+                ;;
+            '')
+                ;;
+            *)
+                fail "unexpected manifest line: $line"
+                ;;
+        esac
+    done < "$manifest"
+    [ "$channel" = "$expected_channel" ] || fail "manifest channel mismatch"
+    safe_version "$version" || fail "invalid manifest version"
+    [ "$file_count" -gt 0 ] || fail "manifest has no files"
+    MANIFEST_CHANNEL=$channel
+    MANIFEST_VERSION=$version
+}
+
+lock_state() {
+    mkdir -p "$STATE"
+    LOCK="${STATE}/lock"
+    if ! mkdir "$LOCK" 2>/dev/null; then
+        LOCK=""
+        fail "another update is in progress"
+    fi
+}
+
+current_version() {
+    channel=$1 file="${STATE}/${channel}.version"
+    if [ -f "$file" ]; then cat "$file"; else printf '%s\n' "bundled"; fi
+}
+
+cleanup_temps() {
+    rm -f "${STATE}/.manifest.$$" "${STATE}/.bundle-files.$$" "${STATE}/.manifest-files.$$"
+}
+
+verify_bundle() {
+    channel=$1 bundle=$2
+    [ -d "$bundle" ] || fail "bundle directory missing: $bundle"
+    [ ! -L "$bundle" ] || fail "bundle directory must not be a symlink"
+    parse_manifest "$bundle" "$channel" > "${STATE}/.manifest.$$"
+    bundle_files="${STATE}/.bundle-files.$$"
+    manifest_files="${STATE}/.manifest-files.$$"
+    if [ -n "$(cd "$bundle" && find . -mindepth 1 ! -name manifest ! \( -type f -o -type d \) -print -quit)" ]; then
+        cleanup_temps
+        fail "bundle contains symlink or special entry"
+    fi
+    (cd "$bundle" && find . -mindepth 1 ! -name manifest ! -type d -printf '%P\n' | LC_ALL=C sort) > "$bundle_files"
+    cut -d' ' -f2 "${STATE}/.manifest.$$" | LC_ALL=C sort > "$manifest_files"
+    if [ -n "$(uniq -d "$manifest_files")" ]; then
+        cleanup_temps
+        fail "duplicate path in manifest"
+    fi
+    if ! cmp -s "$bundle_files" "$manifest_files"; then
+        cleanup_temps
+        fail "bundle contains missing or extra entries"
+    fi
+    while IFS=' ' read -r digest rel; do
+        file="${bundle}/${rel}"
+        if [ ! -f "$file" ] || [ -L "$file" ]; then
+            cleanup_temps
+            fail "missing or non-regular file: $rel"
+        fi
+        actual=$(sha256sum "$file" | cut -d' ' -f1)
+        if [ "$actual" != "$digest" ]; then
+            cleanup_temps
+            fail "integrity mismatch: $rel"
+        fi
+    done < "${STATE}/.manifest.$$"
+    rm -f "$bundle_files" "$manifest_files"
+}
+
+verify_cmd() {
+    channel=$1 bundle=$2
+    case "$channel" in gpui|runtime) ;; *) fail "unknown Gentle channel: $channel" ;; esac
+    mkdir -p "$STATE"
+    verify_bundle "$channel" "$bundle"
+    printf 'verified %s %s\n' "$channel" "$MANIFEST_VERSION"
+    cleanup_temps
+}
+
+restore_backup() {
+    channel=$1 backup=$2 files_list=$3
+    while IFS= read -r rel; do
+        [ -n "$rel" ] || continue
+        dst="${PAYLOAD}/${rel}"
+        if [ -e "${backup}/${rel}" ]; then
+            mkdir -p "${dst%/*}"
+            cp -p "${backup}/${rel}" "${dst}.gentle-restore.$$"
+            mv -f "${dst}.gentle-restore.$$" "$dst"
+        else
+            rm -f "$dst"
+        fi
+    done < "$files_list"
+}
+
+apply_cmd() {
+    channel=$1 bundle=$2
+    case "$channel" in gpui|runtime) ;; *) fail "unknown Gentle channel: $channel" ;; esac
+    require_root
+    mkdir -p "$STATE"
+    verify_bundle "$channel" "$bundle"
+    lock_state
+    version=$MANIFEST_VERSION
+    previous=$(current_version "$channel")
+    if [ "$previous" = "$version" ]; then
+        cleanup_temps
+        fail "${channel} ${version} is already active"
+    fi
+    work="${STATE}/.work.$$"
+    backup="${work}/backup"
+    files_list="${STATE}/.files.$$"
+    mkdir -p "$backup"
+    cut -d' ' -f2 "${STATE}/.manifest.$$" > "$files_list"
+    while IFS= read -r rel; do
+        src="${PAYLOAD}/${rel}"
+        if [ -e "$src" ] || [ -L "$src" ]; then
+            [ -f "$src" ] && [ ! -L "$src" ] || fail "refusing to update non-regular path: $rel"
+            mkdir -p "${backup}/${rel%/*}"
+            cp -p "$src" "${backup}/${rel}"
+        fi
+    done < "$files_list"
+    if ! {
+        while IFS= read -r rel; do
+            src="${bundle}/${rel}"
+            dst="${PAYLOAD}/${rel}"
+            mkdir -p "${dst%/*}"
+            tmp="${dst}.gentle-new.$$"
+            cp -p "$src" "$tmp"
+            mv -f "$tmp" "$dst"
+        done < "$files_list"
+    }; then
+        restore_backup "$channel" "$backup" "$files_list"
+        rm -rf "$work" "$files_list"
+        cleanup_temps
+        fail "apply failed; previous ${channel} files restored"
+    fi
+    old_backup="${STATE}/backups/${channel}"
+    if [ -d "$old_backup" ]; then
+        rm -rf "$old_backup"
+    fi
+    mkdir -p "${STATE}/backups"
+    mv "$backup" "$old_backup"
+    cp -p "${STATE}/.manifest.$$" "${old_backup}/manifest.new"
+    cp -p "$files_list" "${old_backup}/files.new"
+    printf '%s\n' "$version" > "${STATE}/${channel}.version"
+    printf '%s\n' "$previous" > "${STATE}/${channel}.previous"
+    printf '%s\n' "$version" > "${old_backup}/version.previous"
+    printf '%s\n' "$previous" > "${old_backup}/was"
+    rm -rf "$work"
+    rm -f "$files_list"
+    cleanup_temps
+    printf 'applied %s %s (previous %s)\n' "$channel" "$version" "$previous"
+}
+
+rollback_cmd() {
+    channel=$1
+    case "$channel" in gpui|runtime) ;; *) fail "unknown Gentle channel: $channel" ;; esac
+    require_root
+    lock_state
+    backup="${STATE}/backups/${channel}"
+    if [ ! -f "${STATE}/${channel}.previous" ] || [ ! -d "$backup" ] || [ ! -f "${backup}/files.new" ]; then
+        fail "no rollback snapshot for ${channel}"
+    fi
+    previous=$(cat "${STATE}/${channel}.previous")
+    current=$(cat "${STATE}/${channel}.version")
+    files_list="${STATE}/.rollback.$$"
+    cp -p "${backup}/files.new" "$files_list"
+    if ! restore_backup "$channel" "$backup" "$files_list"; then
+        rm -f "$files_list"
+        fail "rollback failed"
+    fi
+    rm -f "$files_list"
+    printf '%s\n' "$previous" > "${STATE}/${channel}.version"
+    rm -f "${STATE}/${channel}.previous"
+    rm -rf "$backup"
+    printf 'rolled back %s from %s to %s\n' "$channel" "$current" "$previous"
+}
+
+status_cmd() {
+    for channel in gpui runtime; do
+        active=$(current_version "$channel")
+        prev="none"
+        [ -f "${STATE}/${channel}.previous" ] && prev=$(cat "${STATE}/${channel}.previous")
+        printf '%s active=%s previous=%s\n' "$channel" "$active" "$prev"
+    done
+    printf 'debian managed=apt\n'
+}
+
+debian_check() {
+    require_root
+    "$APT_GET" update
+    "$APT_GET" -s upgrade
+}
+
+debian_apply() {
+    require_root
+    "$APT_GET" update
+    "$APT_GET" -y upgrade
+    printf 'debian security updates applied; package rollback is not automated\n'
+}
+
+[ "$#" -ge 1 ] || usage
+cmd=$1
+shift
+case "$cmd" in
+    status)
+        [ "$#" -eq 0 ] || usage
+        status_cmd
+        ;;
+    verify)
+        [ "$#" -eq 2 ] || usage
+        verify_cmd "$1" "$2"
+        ;;
+    apply)
+        [ "$#" -eq 2 ] || usage
+        apply_cmd "$1" "$2"
+        ;;
+    rollback)
+        [ "$#" -eq 1 ] || usage
+        rollback_cmd "$1"
+        ;;
+    debian-check)
+        [ "$#" -eq 0 ] || usage
+        debian_check
+        ;;
+    debian-apply)
+        [ "$#" -eq 0 ] || usage
+        debian_apply
+        ;;
+    *) usage ;;
+esac
