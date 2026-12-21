@@ -44,8 +44,7 @@ exec "$docker" run --rm \
     --security-opt apparmor=unconfined \
     --name "$name" \
     --volume "$root/auto:/src/auto:ro" \
-    --volume "$root/config/includes.chroot:/src/config/includes.chroot:ro" \
-    --volume "$root/config/package-lists:/src/config/package-lists:ro" \
+    --volume "$root/config:/src/config:ro" \
     --volume "$root/build/gentle-payload.lock:/src/build/gentle-payload.lock:ro" \
     --volume "$root/build/gentle-payload.tree:/src/build/gentle-payload.tree:ro" \
     --volume "$root/build/gentle-artifacts.lock:/src/build/gentle-artifacts.lock:ro" \
@@ -53,4 +52,4 @@ exec "$docker" run --rm \
     --volume "$root/scripts:/src/scripts:ro" \
     --volume "$output:/out" \
     --workdir / \
-    "$builder" bash -c 'set -eu; mkdir -p /build; cp -a /src/. /build/; cd /build; scripts/verify-gentle-artifacts --check-staged; scripts/build-iso; cp -p live-image-amd64.hybrid.iso /out/; cp -p binary/live/filesystem.packages /out/'
+    "$builder" bash -c 'set -eu; mkdir -p /build /tmp/gentle-overlay /build/config; mount -t tmpfs tmpfs /tmp/gentle-overlay; mkdir -p /tmp/gentle-overlay/upper /tmp/gentle-overlay/work; mount -t overlay overlay -o lowerdir=/src/config,upperdir=/tmp/gentle-overlay/upper,workdir=/tmp/gentle-overlay/work /build/config; cp -a /src/auto /build/auto; mkdir -p /build/build /build/scripts; cp -a /src/build/. /build/build/; cp -a /src/scripts/. /build/scripts/; cd /build; scripts/verify-gentle-artifacts --check-staged; echo PAYLOAD_VERIFIED; scripts/build-iso; cp -p live-image-amd64.hybrid.iso /out/; cp -p binary/live/filesystem.packages /out/'

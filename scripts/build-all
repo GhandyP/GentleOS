@@ -26,8 +26,6 @@ commit=$(git rev-parse HEAD)
 mkdir -p "$output/manifests"
 start_iso=$(date +%s)
 
-./scripts/verify-gentle-artifacts --check-staged > "$output/verify.log" 2>&1
-
 ./scripts/build-iso-isolated "$output" > "$output/iso-build.log" 2>&1
 end_iso=$(date +%s)
 
