@@ -20,15 +20,15 @@
 
 | ID | Deliverable | Specs | Depends on | Route | Status | Commit |
 |---|---|---|---|---|---|---|
-| T1 | Isolate builder and verify clean inputs | S1, S5, S9 | — | Builder | Reopened: isolation | fe964e4 (baseline) |
-| T2 | Live GPUI autostart, installed login and recovery | S3–S4, S6–S8 | — | Session | In progress: Live access runtime passed; recovery implemented statically, runtime pending | 4977b0a (greeter) |
-| T3 | Verify the complete shared Gentle payload | S2–S3, S9 | — | Packaging | npm staged; full tree hardening pending | c90854c (initial gate) |
+| T1 | Isolate builder and verify clean inputs | S1, S5, S9 | — | Builder | Isolated builder implemented (no --privileged; ro sources; separate output; no shared cache); clean build run pending | dd3ffd0 |
+| T2 | Live GPUI autostart, installed login and recovery | S3–S4, S6–S8 | — | Session | Done: Live autologin/npm/noroot/supervisor restart verified in QEMU; installed runtime deferred (no installer) | 7c8aad4 |
+| T3 | Verify the complete shared Gentle payload | S2–S3, S9 | — | Packaging | Done: full 25,533-entry tree manifest verified (VERIFY_TREE_OK); parallel hashing; tests pass | a725801 |
 | T4 | Capture reference ISO, manifest and provenance | S1–S5 | Original T1–T3 | Integration | Done (reference built) | — |
-| T7 | Configurable administration for one session | S3, S7 | — | Security + independent verification | Pending | — |
-| T8 | Independent update paths and rollback | S2, S8 | T3 | Packaging | Pending | — |
-| T9 | Build and exercise native Wayland runtime image | S2, S6–S9 | T3, T8 | Container | Image built, archive exported; Wayland runtime test pending | — |
-| T10 | Produce both artifacts and evidence from clean sources | S1–S9 | T1–T4, T7–T9 | Integration | Pending | — |
-| T5 | Qualify each ISO by its own digest in QEMU | S1–S9 | T4 reference; T10 revised | Acceptance | v3 Live access/npm/recovery PASS; full acceptance pending T7–T10 | — |
+| T7 | Configurable administration for one session | S3, S7 | — | Security + independent verification | Implemented with tests; runtime verification pending ISO v4 | 0e6b61e |
+| T8 | Independent update paths and rollback | S2, S8 | T3 | Packaging | Implemented with tests; runtime verification pending ISO v4 | ad7d9f7 |
+| T9 | Build and exercise native Wayland runtime image | S2, S6–S9 | T3, T8 | Container | Image rebuilt with npm + entrypoint; archive exported and verified; missing-display verified; Wayland window test pending (no compositor on host) | c31e127 |
+| T10 | Produce both artifacts and evidence from clean sources | S1–S9 | T1–T4, T7–T9 | Integration | build-all implemented and fake-Docker tested; clean real run started for dist/v4 | f465958 |
+| T5 | Qualify each ISO by its own digest in QEMU | S1–S9 | T4 reference; T10 revised | Acceptance | v3 Live access/npm/recovery PASS; v4 needed for T7/T8/T3; full acceptance pending | — |
 | T6 | Qualify revised ISO on real hardware | S1–S9 | T5 revised | Hardware | Pending | — |
 
 ### Build contract
@@ -99,3 +99,4 @@
 - **L32 — 2026-12-20, npm runtime dependency:** Verified upstream GPUI v0.1.35 Node check requires `npm --version`; implemented `scripts/stage-node-npm` with locked archive digest, safe npm tree extraction (no symlinks/unsafe paths), empty `.npmrc` support, `npm`/`npx` wrappers and `--check` rejecting modified/missing/extra files. Real staging passes (`npm 11.21.3`); 4 focused tests and 39 total pass. Dockerfile/dockerignore updated to copy `/opt/gentle/lib` but existing `debian-gentle:runtime` archive predates npm and needs rebuild. Launching ISO v3 rebuild with recovery supervisor + npm.
 - **L33 — 2026-12-20, ISO v3 retry:** First v3 build exited 2 after 2m44s because `lb clean --binary --chroot` left stale `.build/bootstrap` stamps while `chroot/` was missing; live-build skipped bootstrap then failed creating `chroot/etc/debian_chroot`. Diagnosed and launched full `lb clean` (keeps caches) plus verify/build in job-4; no ISO yet. Output log `.local-vm/docker-build-v4.log`.
 - **L34 — 2026-12-21, ISO v3 qualified:** Full-clean rebuild succeeded in 2 h 39 min (`852,492,288` bytes, SHA-256 `5fb2f416301ec220359668ec4007392296a8bd8bd3e64efa36c90173f7657f62`), preserved in `dist/v3/` with SHA256SUMS, manifests, build log, QEMU report/screenshots. QEMU/KVM UEFI: direct GPUI without login as `user`; onboarding **2 of 4 ready** after npm; `npm --version` 11.21.3; groups without sudo; `sudo -n id` requires password; killing GPUI PID 1042 respawned PID 1257 under supervisor. Still onboarding Setup/Provider required (Provider user-owned), Docker image rebuild with npm, T7/T8/T10 pending, native review blocked by provider quota.
+- **L35 — 2026-12-21, T7/T8/T9/T1/T10 progress:** T7 admin broker (`0e6b61e`) and T8 update channels (`ad7d9f7`) implemented with 57 local tests total. T3 full-tree gate (`a725801`): 25,533-entry manifest plus symlink/mode/extra/wrapper checks; real `verify-gentle-artifacts --check-staged` passed `VERIFY_TREE_OK` (28m48s on saturated disk); verifier now hashes files with 8 threads. T9 Docker image rebuilt with npm and actionable entrypoint (`sha256:d405ff40…`, 1,388,000,582 bytes); non-root smoke passed; missing-Wayland exit 2 verified; archive `dist/docker-v2/debian-gentle-runtime.tar.gz` (501,876,345 bytes, SHA-256 `dbc947355570bb254118ce0c8136a5ede8b60787cdeb70eaf36f7f0a27b59da0`); real Wayland window test remains pending (host has no compositor). T1 isolated builder (`dd3ffd0`, `9d841ca`): non-privileged capability container, read-only config/auto/build/scripts mounts with tmpfs-backed overlay for config changes, separate writable output, no shared cache. T10 `scripts/build-all` fake-Docker test passes; clean real build `dist/v4` launched next.
