@@ -1,0 +1,10 @@
+#!/bin/sh
+# Actionable check before starting GPUI inside the minimal runtime image.
+set -eu
+display=${WAYLAND_DISPLAY:-wayland-0}
+runtime=${XDG_RUNTIME_DIR:-/run/gentle-wayland}
+if [ ! -S "$runtime/$display" ]; then
+    printf 'debian-gentle: no Wayland socket at %s/%s; run via container/launch from a Wayland session\n' "$runtime" "$display" >&2
+    exit 2
+fi
+exec /usr/local/bin/gentle-shell-gpui "$@"

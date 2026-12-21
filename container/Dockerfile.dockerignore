@@ -13,3 +13,5 @@
 !config/includes.chroot/usr/local
 !config/includes.chroot/usr/local/bin
 !config/includes.chroot/usr/local/bin/**
+!container
+!container/entrypoint

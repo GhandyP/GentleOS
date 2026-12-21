@@ -32,7 +32,7 @@ From a Wayland session:
 container/launch
 ```
 
-The launcher refuses to run without a Wayland socket, runs with `--rm`,
+The image entrypoint `/usr/local/bin/gentle-entrypoint` also refuses to start GPUI without a Wayland socket with an actionable error and exit 2. The launcher refuses to run without a Wayland socket, runs with `--rm`,
 `--user $(id -u):$(id -g)`, mounts only the selected Wayland socket
 (`$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY`, normally `wayland-0`) and a persistent
 data directory at `/data` (default `${XDG_DATA_HOME:-$HOME/.local/share}/debian-gentle`,
@@ -45,6 +45,7 @@ provider APIs; provider sign-in stays user-owned.
 
 This is the runtime image requested alongside the Live ISO, not the privileged
 builder image used by `scripts/build-iso`. Administration of the host from
-Gentle is not part of this container. Configurable per-session delegation (T7)
-and independent updates (T8) remain separate pending work. Runtime display
-verification is pending until a Wayland test host is available.
+Gentle is not part of this container; T7/T8 helpers belong to the ISO system
+image, and Docker updates replace the image while preserving the `/data`
+volume. Runtime display verification is pending until a Wayland test host is
+available; the missing-display path is verified.

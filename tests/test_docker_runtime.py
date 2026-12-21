@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOCKERFILE = ROOT / "container/Dockerfile"
 IGNORE = ROOT / "container/Dockerfile.dockerignore"
 LAUNCH = ROOT / "container/launch"
+ENTRYPOINT = ROOT / "container/entrypoint"
 
 class DockerRuntimeTest(unittest.TestCase):
     def test_dockerfile_is_minimal_debian13_runtime(self):
@@ -23,7 +24,8 @@ class DockerRuntimeTest(unittest.TestCase):
         self.assertIn("COPY config/includes.chroot/opt/gentle/bin/ /opt/gentle/bin/", text)
         self.assertIn("COPY config/includes.chroot/opt/gentle/lib/ /opt/gentle/lib/", text)
         self.assertIn("COPY config/includes.chroot/opt/gentle/runtime/ /opt/gentle/runtime/", text)
-        self.assertIn('ENTRYPOINT ["/usr/local/bin/gentle-shell-gpui"]', text)
+        self.assertIn('ENTRYPOINT ["/usr/local/bin/gentle-entrypoint"]', text)
+        self.assertIn('COPY container/entrypoint /usr/local/bin/gentle-entrypoint', text)
         self.assertNotIn("--privileged", text)
 
     def test_dockerignore_limits_context_to_staged_payload(self):
@@ -44,6 +46,15 @@ class DockerRuntimeTest(unittest.TestCase):
         self.assertEqual(result.returncode, 2)
         self.assertIn("no Wayland socket", result.stderr)
         self.assertEqual(result.stdout, "")
+
+    def test_image_entrypoint_rejects_missing_wayland_socket(self):
+        with tempfile.TemporaryDirectory() as directory:
+            env = {"PATH": os.environ["PATH"], "XDG_RUNTIME_DIR": directory,
+                   "WAYLAND_DISPLAY": "missing"}
+            result = subprocess.run(["/bin/sh", str(ENTRYPOINT)], env=env,
+                                    capture_output=True, text=True, check=False)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("no Wayland socket", result.stderr)
 
     def test_launcher_uses_only_socket_volume_data_and_nonroot(self):
         with tempfile.TemporaryDirectory() as directory:
