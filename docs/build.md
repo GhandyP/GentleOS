@@ -17,3 +17,13 @@ A disposable Docker container `gentle-builder:latest` was built from `debian:13`
 1. Stage the verified Gentle payload into the build tree (`scripts/stage-gentle-native`, `scripts/stage-gentle-shell`, then `scripts/stage-node-npm` for the npm CLI bundled in the locked Node archive), then run `scripts/build-iso` from the isolated builder image as root with the workspace bind-mounted. Do not install `live-build` on the host.
 2. `scripts/build-iso` calls `scripts/verify-gentle-artifacts --check-staged` before invoking `lb config` and `lb build`; see [candidate provenance](gentle-artifacts.md) and [shell staging](shell-staging.md).
 3. For the complete build, retain the ISO and SHA-256, Debian and Gentle version manifests, build duration and logs. Treat them as generated outputs, not Git sources. Run system acceptance against that exact ISO.
+
+## One-command build (T10)
+
+From a clean Git worktree (`git status` must be empty), build both deliverables and record provenance, SBOM, checksums and logs:
+
+```sh
+scripts/build-all dist/<name>
+```
+
+The output directory must not exist. The command verifies the staged Gentle payload, builds the hybrid ISO in the disposable builder container, moves the ISO, builds the Docker runtime image with npm, exports the loadable Docker archive, runs a non-root container smoke check, generates `SBOM.json`, `build-metadata.json` and `SHA256SUMS`, and preserves the ISO/Docker logs and component manifests. The ISO build still uses the privileged builder container; unprivileged isolation (T1) remains pending. Pending checks are recorded explicitly in `build-metadata.json`.

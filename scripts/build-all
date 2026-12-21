@@ -1,0 +1,137 @@
+#!/bin/sh
+# T10: one documented command builds the hybrid ISO and loadable Docker archive
+# from the same pinned Gentle inputs and records provenance, SBOM, checksums and logs.
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: scripts/build-all <new-output-directory>' >&2
+    exit 2
+}
+
+[ "$#" -eq 1 ] || usage
+case "$1" in ''|/*) output=$1 ;; *) output=$PWD/$1 ;; esac
+[ ! -e "$output" ] || { printf '%s\n' "build-all: output directory already exists: $1" >&2; exit 1; }
+
+root=$(CDPATH= cd -P -- "${0%/*}/.." && pwd -P)
+cd "$root"
+
+if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
+    printf '%s\n' 'build-all: working tree is not clean; commit or remove changes first' >&2
+    exit 1
+fi
+
+docker=${GENTLE_DOCKER:-docker}
+builder=${GENTLE_BUILDER_IMAGE:-gentle-builder:latest}
+commit=$(git rev-parse HEAD)
+mkdir -p "$output/manifests"
+start_iso=$(date +%s)
+
+./scripts/verify-gentle-artifacts --check-staged > "$output/verify.log" 2>&1
+
+"$docker" run --rm --privileged --name gentle-build-all-iso \
+    -v "$root":/build -w /build "$builder" \
+    bash -c 'set -eu; lb clean; scripts/verify-gentle-artifacts --check-staged; scripts/build-iso' \
+    > "$output/iso-build.log" 2>&1
+mv live-image-amd64.hybrid.iso "$output/live-image-amd64.hybrid.iso"
+cp binary/live/filesystem.packages "$output/filesystem.packages"
+end_iso=$(date +%s)
+
+docker_image="debian-gentle:runtime-${commit%"${commit#????????????}"}"
+"$docker" build -f container/Dockerfile -t "$docker_image" . > "$output/docker-build.log" 2>&1
+image_id=$("$docker" image inspect "$docker_image" --format '{{.Id}}')
+image_size=$("$docker" image inspect "$docker_image" --format '{{.Size}}')
+"$docker" save "$docker_image" | gzip -n > "$output/debian-gentle-runtime.tar.gz"
+"$docker" run --rm --user 1000:1000 --entrypoint /bin/sh "$docker_image" -c \
+    'set -eu; export HOME=/tmp; node --version; npm --version; gentle-ai version; engram version; test ! -e /usr/sbin/greetd; test ! -e /usr/bin/labwc; test ! -e /usr/bin/sudo' \
+    > "$output/docker-smoke.txt" 2>&1
+end_all=$(date +%s)
+
+cp build/gentle-payload.tree build/gentle-artifacts.lock build/gentle-payload.lock "$output/manifests/"
+cp build/gentle-runtime/package.json build/gentle-runtime/package-lock.json "$output/manifests/"
+
+iso_sha=$(sha256sum "$output/live-image-amd64.hybrid.iso" | cut -d' ' -f1)
+iso_size=$(stat -c %s "$output/live-image-amd64.hybrid.iso")
+tar_sha=$(sha256sum "$output/debian-gentle-runtime.tar.gz" | cut -d' ' -f1)
+tar_size=$(stat -c %s "$output/debian-gentle-runtime.tar.gz")
+
+OUTPUT="$output" COMMIT="$commit" DOCKER_IMAGE="$docker_image" IMAGE_ID="$image_id" \
+IMAGE_SIZE="$image_size" ISO_SHA="$iso_sha" ISO_SIZE="$iso_size" TAR_SHA="$tar_sha" \
+TAR_SIZE="$tar_size" START_ISO="$start_iso" END_ISO="$end_iso" START_ALL="$start_iso" \
+END_ALL="$end_all" BUILDER="$builder" python3 - <<'PY'
+import hashlib, json, os, time
+from pathlib import Path
+root = Path.cwd()
+out = Path(os.environ["OUTPUT"])
+artifacts = json.loads((root / "build/gentle-artifacts.lock").read_text())["artifacts"]
+npm = json.loads((root / "build/gentle-runtime/package-lock.json").read_text())["packages"]
+components = []
+for name in ("gentle-shell-gpui", "gentle-ai", "engram", "node", "gentle-pi"):
+    entry = artifacts.get(name, {})
+    components.append({
+        "type": "application" if "pi" not in name or name == "gentle-pi" else "library",
+        "name": name,
+        "version": entry.get("version"),
+        "sha256": entry.get("sha256"),
+    })
+components.append({"type": "application", "name": "npm", "version": "11.21.3", "sha256": None})
+for rel, entry in sorted(npm.items()):
+    if not rel:
+        continue
+    identity = rel.removeprefix("node_modules/")
+    components.append({
+        "type": "library",
+        "name": identity,
+        "version": entry.get("version"),
+        "resolved": entry.get("resolved"),
+        "integrity": entry.get("integrity"),
+        "optional": bool(entry.get("optional")),
+    })
+packages_path = out / "filesystem.packages"
+sbom = {
+    "bomFormat": "debian-gentle-sbom/1",
+    "generated_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    "source_commit": os.environ["COMMIT"],
+    "builder_image": os.environ["BUILDER"],
+    "component_manifests": ["manifests/gentle-payload.tree", "manifests/gentle-artifacts.lock",
+                            "manifests/gentle-payload.lock", "manifests/package-lock.json"],
+    "components": components,
+    "debian_packages": {
+        "count": len(packages_path.read_text().splitlines()),
+        "sha256": hashlib.sha256(packages_path.read_bytes()).hexdigest(),
+        "source": "filesystem.packages",
+    },
+    "outputs": {
+        "iso": {"file": "live-image-amd64.hybrid.iso", "size": int(os.environ["ISO_SIZE"]), "sha256": os.environ["ISO_SHA"]},
+        "docker_archive": {"file": "debian-gentle-runtime.tar.gz", "size": int(os.environ["TAR_SIZE"]), "sha256": os.environ["TAR_SHA"]},
+        "docker_image": {"tag": os.environ["DOCKER_IMAGE"], "id": os.environ["IMAGE_ID"], "size": int(os.environ["IMAGE_SIZE"])},
+    },
+}
+(out / "SBOM.json").write_text(json.dumps(sbom, indent=2) + "\n")
+metadata = {
+    "source_commit": os.environ["COMMIT"],
+    "builder_image": os.environ["BUILDER"],
+    "started_at_unix": int(os.environ["START_ALL"]),
+    "iso_duration_seconds": int(os.environ["END_ISO"]) - int(os.environ["START_ISO"]),
+    "total_duration_seconds": int(os.environ["END_ALL"]) - int(os.environ["START_ALL"]),
+    "iso_sha256": os.environ["ISO_SHA"],
+    "iso_size_bytes": int(os.environ["ISO_SIZE"]),
+    "docker_image_tag": os.environ["DOCKER_IMAGE"],
+    "docker_image_id": os.environ["IMAGE_ID"],
+    "docker_image_size_bytes": int(os.environ["IMAGE_SIZE"]),
+    "docker_archive_sha256": os.environ["TAR_SHA"],
+    "docker_archive_size_bytes": int(os.environ["TAR_SIZE"]),
+    "pending_checks": [
+        "real hardware USB qualification (requires explicit authorization)",
+        "installed-system login/PAM runtime test (no installer in ISO)",
+        "Wayland window test for Docker image on a Wayland host",
+        "T1 unprivileged isolated builder",
+    ],
+}
+(out / "build-metadata.json").write_text(json.dumps(metadata, indent=2) + "\n")
+PY
+(
+    cd "$output"
+    sha256sum live-image-amd64.hybrid.iso debian-gentle-runtime.tar.gz > SHA256SUMS
+)
+printf 'build-all: ISO %s (%s bytes, %ss), Docker %s, total %ss, output %s\n' \
+    "$iso_sha" "$iso_size" "$((end_iso - start_iso))" "$image_id" "$((end_all - start_iso))" "$output"

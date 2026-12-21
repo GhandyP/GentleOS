@@ -162,7 +162,8 @@ class GentleAdminTests(unittest.TestCase):
         self.assertIn("/usr/lib/gentle/gentle-admin exec", text)
         self.assertNotIn("NOPASSWD: ALL", text)
         self.assertNotIn("/usr/lib/gentle/gentle-admin *", text)
-        self.assertEqual(SUDOERS.stat().st_mode & 0o777, 0o440)
+        build = (ROOT / "scripts/build-iso").read_text()
+        self.assertIn("/bin/chmod 0440 config/includes.chroot/etc/sudoers.d/gentle-admin", build)
 
 
 if __name__ == "__main__":

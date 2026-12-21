@@ -13,3 +13,43 @@ The `gentle-pi` 5.2.1 tarball matched its registry SHA-512, `sha512-t6cSWs4OwWJc
 The verified `gentle-pi` archive contains a postinstall that sets up a package-local Gentle AI binary and manifest. Its source pins the native version to `5.2.0` and documents fixed archive and executable digests. Running its targeted native setup in the disposable directory installed the package-local binary without changing host Pi settings. That binary reported `gentle-ai 5.2.0`, and the launcher reported `gentle-shell 5.2.1` / `pi 1.8.0` with an isolated agent home. The actual archives match `build/gentle-artifacts.lock`. This does not verify installed first-run behavior, Engram integration or the staged Live payload.
 
 The Gentle AI release provides `checksums.txt.minisig`; the signature file was downloaded, but signature verification has **not** been performed. Matching the release's own checksum is not independent publisher-signature verification. Determine trusted keys, available verification methods and redistribution terms before accepting each candidate. Do not propagate archive contents into the image until a staging allowlist and a verifier for the actual staged payload exist.
+
+## Full staged tree gate (T3)
+
+`build/gentle-payload.tree` records every regular file and symlink under `config/includes.chroot/opt/gentle` with its SHA-256 and mode (symlinks record their target). `scripts/verify-gentle-artifacts --check-staged` now also:
+
+- rejects any missing, extra or special file under the payload tree;
+- rejects modified contents or modes;
+- rejects symlinks whose target is absolute, differs from the manifest, or resolves outside `opt/gentle`;
+- rejects extra or missing wrappers in `usr/local/bin`;
+- checks every locked npm package version and the package-local Gentle AI binary/integrity manifest.
+
+Regenerate the tree manifest only after staging verified artifacts, from the repository root:
+
+```sh
+python3 - <<'PY'
+import hashlib, os, stat
+from pathlib import Path
+root = Path('.').resolve(); chroot = root / 'config/includes.chroot'
+entries = []
+for dirpath, dirnames, filenames in os.walk(chroot / 'opt/gentle', followlinks=False):
+    current = Path(dirpath)
+    for name in list(dirnames):
+        p = current / name
+        if p.is_symlink():
+            dirnames.remove(name); filenames.append(name)
+    for name in filenames:
+        p = current / name
+        rel = p.relative_to(chroot).as_posix()
+        info = p.lstat()
+        if stat.S_ISLNK(info.st_mode):
+            entries.append(f'l {rel} {os.readlink(p)}')
+        else:
+            h = hashlib.sha256()
+            with p.open('rb') as f:
+                for chunk in iter(lambda: f.read(1024 * 1024), b''):
+                    h.update(chunk)
+            entries.append(f'f {rel} {h.hexdigest()} {stat.S_IMODE(info.st_mode):04o}')
+(root / 'build/gentle-payload.tree').write_text('# gentle-payload-tree 1\n' + '\n'.join(sorted(entries)) + '\n')
+PY
+```
