@@ -1,0 +1,56 @@
+#!/bin/sh
+# Isolated ISO build entry point:
+# - disposable builder container without --privileged (only SYS_ADMIN + mount seccomp)
+# - read-only allowlisted sources mounted under /src
+# - separate writable output directory mounted at /out
+# - no shared writable cache; build tree lives inside the disposable container
+set -eu
+
+usage() {
+    printf '%s\n' 'Usage: scripts/build-iso-isolated <output-directory>' >&2
+    exit 2
+}
+
+[ "$#" -eq 1 ] || usage
+case "$1" in ''|/*) output=$1 ;; *) output=$PWD/$1 ;; esac
+root=$(CDPATH= cd -P -- "${0%/*}/.." && pwd -P)
+cd "$root"
+
+docker=${GENTLE_DOCKER:-docker}
+builder=${GENTLE_BUILDER_IMAGE:-gentle-builder:latest}
+
+for required in \
+    auto/config \
+    config/includes.chroot \
+    config/package-lists \
+    build/gentle-payload.lock \
+    build/gentle-payload.tree \
+    build/gentle-artifacts.lock \
+    build/gentle-runtime/package.json \
+    build/gentle-runtime/package-lock.json \
+    scripts/verify-gentle-artifacts \
+    scripts/build-iso; do
+    [ -e "$root/$required" ] || {
+        printf 'build-iso-isolated: missing required source: %s\n' "$required" >&2
+        exit 1
+    }
+done
+
+mkdir -p "$output"
+name="gentle-iso-build-$$"
+exec "$docker" run --rm \
+    --cap-add SYS_ADMIN \
+    --security-opt seccomp=unconfined \
+    --security-opt apparmor=unconfined \
+    --name "$name" \
+    --volume "$root/auto:/src/auto:ro" \
+    --volume "$root/config/includes.chroot:/src/config/includes.chroot:ro" \
+    --volume "$root/config/package-lists:/src/config/package-lists:ro" \
+    --volume "$root/build/gentle-payload.lock:/src/build/gentle-payload.lock:ro" \
+    --volume "$root/build/gentle-payload.tree:/src/build/gentle-payload.tree:ro" \
+    --volume "$root/build/gentle-artifacts.lock:/src/build/gentle-artifacts.lock:ro" \
+    --volume "$root/build/gentle-runtime:/src/build/gentle-runtime:ro" \
+    --volume "$root/scripts:/src/scripts:ro" \
+    --volume "$output:/out" \
+    --workdir / \
+    "$builder" bash -c 'set -eu; mkdir -p /build; cp -a /src/. /build/; cd /build; scripts/verify-gentle-artifacts --check-staged; scripts/build-iso; cp -p live-image-amd64.hybrid.iso /out/; cp -p binary/live/filesystem.packages /out/'

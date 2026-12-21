@@ -28,12 +28,7 @@ start_iso=$(date +%s)
 
 ./scripts/verify-gentle-artifacts --check-staged > "$output/verify.log" 2>&1
 
-"$docker" run --rm --privileged --name gentle-build-all-iso \
-    -v "$root":/build -w /build "$builder" \
-    bash -c 'set -eu; lb clean; scripts/verify-gentle-artifacts --check-staged; scripts/build-iso' \
-    > "$output/iso-build.log" 2>&1
-mv live-image-amd64.hybrid.iso "$output/live-image-amd64.hybrid.iso"
-cp binary/live/filesystem.packages "$output/filesystem.packages"
+./scripts/build-iso-isolated "$output" > "$output/iso-build.log" 2>&1
 end_iso=$(date +%s)
 
 docker_image="debian-gentle:runtime-${commit%"${commit#????????????}"}"

@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -32,6 +33,12 @@ class BuildAllTests(unittest.TestCase):
             (repo / "container/Dockerfile").write_text("FROM scratch\n")
             (repo / "scripts/build-all").write_text(SCRIPT.read_text())
             (repo / "scripts/build-all").chmod(0o755)
+            shutil.copy2(ROOT / "scripts/build-iso-isolated", repo / "scripts/build-iso-isolated")
+            for rel in ("auto/config", "config/includes.chroot/d.x", "config/package-lists/base.list.chroot",
+                        "scripts/build-iso", "build/gentle-runtime/package.json"):
+                path = repo / rel
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text("x\n")
             (repo / "scripts/verify-gentle-artifacts").write_text("#!/bin/sh\nexit 0\n")
             (repo / "scripts/verify-gentle-artifacts").chmod(0o755)
             (repo / "build/gentle-payload.tree").write_text("# gentle-payload-tree 1\n")
@@ -54,10 +61,20 @@ class BuildAllTests(unittest.TestCase):
                 "#!/bin/sh\n"
                 "set -eu\n"
                 "if [ \"$1\" = run ]; then\n"
-                "  case \"$*\" in\n"
-                "    *gentle-build-all-iso*) mkdir -p binary/live; printf 'iso-bytes' > live-image-amd64.hybrid.iso; printf 'a\\nb\\n' > binary/live/filesystem.packages ;;\n"
-                "    *) printf 'v24.23.0\\nnpm 11.21.3\\n' ;;\n"
-                "  esac\n"
+                "  outdir=\"\"\n"
+                "  prev=\"\"\n"
+                "  for arg in \"$@\"; do\n"
+                "    if [ \"$prev\" = \"--volume\" ]; then\n"
+                "      case \"$arg\" in *:/out) outdir=${arg%:/out} ;; esac\n"
+                "    fi\n"
+                "    prev=\"$arg\"\n"
+                "  done\n"
+                "  if [ -n \"$outdir\" ]; then\n"
+                "    printf 'iso-bytes' > \"$outdir/live-image-amd64.hybrid.iso\"\n"
+                "    printf 'a\\nb\\n' > \"$outdir/filesystem.packages\"\n"
+                "  else\n"
+                "    printf 'v24.23.0\\nnpm 11.21.3\\n'\n"
+                "  fi\n"
                 "elif [ \"$1\" = build ]; then\n"
                 "  :\n"
                 "elif [ \"$1\" = image ] && [ \"$2\" = inspect ]; then\n"
