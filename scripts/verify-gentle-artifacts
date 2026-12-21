@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Refuse image assembly unless the staged Gentle payload matches the pins."""
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
 import stat
 import sys
@@ -34,6 +36,102 @@ def require_regular(path, mode=None):
     if mode is not None and stat.S_IMODE(info.st_mode) != mode:
         raise Mismatch(f"unexpected mode on {path.relative_to(ROOT)}")
     return info
+
+
+TREE_MANIFEST = "build/gentle-payload.tree"
+
+
+def load_tree_manifest():
+    manifest = ROOT / TREE_MANIFEST
+    try:
+        lines = manifest.read_text().splitlines()
+    except FileNotFoundError:
+        raise Mismatch("missing payload tree manifest") from None
+    if not lines or lines[0] != "# gentle-payload-tree 1":
+        raise Mismatch("unsupported payload tree manifest")
+    entries = {}
+    for line in lines[1:]:
+        if not line:
+            continue
+        parts = line.split(" ")
+        if parts[0] == "f" and len(parts) == 4:
+            _, rel, digest, mode = parts
+            if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+                raise Mismatch(f"invalid tree digest: {rel}")
+            try:
+                mode_int = int(mode, 8)
+            except ValueError:
+                raise Mismatch(f"invalid tree mode: {rel}") from None
+            entries[rel] = ("f", digest, mode_int)
+        elif parts[0] == "l" and len(parts) == 3:
+            entries[parts[1]] = ("l", parts[2])
+        else:
+            raise Mismatch(f"malformed tree manifest line: {line}")
+    for rel in entries:
+        if rel.startswith("/") or ".." in rel.split("/") or not rel.startswith("opt/gentle/"):
+            raise Mismatch(f"unsafe tree manifest path: {rel}")
+    return entries
+
+
+def check_tree():
+    expected = load_tree_manifest()
+    root = CHROOT / "opt/gentle"
+    if not root.is_dir() or root.is_symlink():
+        raise Mismatch("missing staged payload tree: opt/gentle")
+    seen = set()
+    to_hash = []
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        current = Path(dirpath)
+        for name in list(dirnames):
+            candidate = current / name
+            if candidate.is_symlink():
+                dirnames.remove(name)
+                filenames.append(name)
+        for name in filenames:
+            path = current / name
+            rel = path.relative_to(CHROOT).as_posix()
+            seen.add(rel)
+            info = path.lstat()
+            if rel not in expected:
+                raise Mismatch(f"unexpected file in payload tree: {rel}")
+            entry = expected[rel]
+            if stat.S_ISLNK(info.st_mode):
+                if entry[0] != "l":
+                    raise Mismatch(f"unexpected symlink in payload tree: {rel}")
+                target = os.readlink(path)
+                if target != entry[1]:
+                    raise Mismatch(f"symlink target mismatch: {rel}")
+                if target.startswith("/"):
+                    raise Mismatch(f"escaping symlink in payload tree: {rel}")
+                resolved = os.path.normpath(os.path.join(str(Path(rel).parent), target))
+                if resolved.startswith("..") or not resolved.startswith("opt/gentle/"):
+                    raise Mismatch(f"escaping symlink in payload tree: {rel}")
+                real = path.resolve()
+                allowed = (CHROOT / "opt/gentle").resolve()
+                try:
+                    real.relative_to(allowed)
+                except ValueError:
+                    raise Mismatch(f"escaping symlink in payload tree: {rel}") from None
+            elif stat.S_ISREG(info.st_mode):
+                if entry[0] != "f":
+                    raise Mismatch(f"expected symlink in payload tree: {rel}")
+                if stat.S_IMODE(info.st_mode) != entry[2]:
+                    raise Mismatch(f"unexpected mode in payload tree: {rel}")
+                to_hash.append((rel, path, entry[1]))
+            else:
+                raise Mismatch(f"special file in payload tree: {rel}")
+    missing = sorted(set(expected) - seen)
+    if missing:
+        raise Mismatch(f"missing file in payload tree: {missing[0]}")
+
+    def hash_one(item):
+        rel, path, digest = item
+        return rel, sha256(path), digest
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for rel, actual, digest in pool.map(hash_one, to_hash):
+            if actual != digest:
+                raise Mismatch(f"digest mismatch: {rel}")
 
 
 def check():
@@ -72,6 +170,10 @@ def check():
         require_regular(path, 0o755)
         if sha256(path) != expected:
             raise Mismatch(f"wrapper differs from pinned content: {name}")
+    wrapper_dir = CHROOT / "usr/local/bin"
+    present = sorted(p.name for p in wrapper_dir.iterdir())
+    if present != sorted(lock["wrappers"]):
+        raise Mismatch("unexpected or missing wrapper in usr/local/bin")
     npm_lock = json.loads((runtime / "package-lock.json").read_text())
     for rel, entry in sorted(npm_lock["packages"].items()):
         if not rel:
@@ -92,6 +194,7 @@ def check():
             raise Mismatch(f"missing locked npm package: {rel}")
         if json.loads((package / "package.json").read_text()).get("version") != entry.get("version"):
             raise Mismatch(f"locked npm package version mismatch: {rel}")
+    check_tree()
     return 0
 
 
