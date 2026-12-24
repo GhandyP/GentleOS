@@ -33,6 +33,34 @@ boot_id() {
     fi
 }
 
+parent_of() {
+    awk '/^PPid:/ {print $2}' "/proc/$1/status" 2>/dev/null || true
+}
+
+local_console_tty() {
+    # sudo use_pty gives the helper a pty child; walk the process ancestry to
+    # find the local virtual console that initiated the command, rejecting
+    # the graphical VT (tty7) and non-VT pseudo-terminals.
+    pid=$$
+    steps=0
+    while [ "$pid" -gt 1 ] 2>/dev/null && [ "$steps" -lt 12 ]; do
+        pty=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d '[:space:]' || true)
+        case "$pty" in
+            tty[0-9]*)
+                # Graphical greetd session uses tty7; only a rescue text VT may confirm.
+                case "$pty" in
+                    tty7) return 1 ;;
+                    *) printf '/dev/%s\n' "$pty"; return 0 ;;
+                esac
+                ;;
+        esac
+        pid=$(parent_of "$pid")
+        case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+        steps=$((steps + 1))
+    done
+    return 1
+}
+
 read_confirmation() {
     mode=$1
     if [ "$TEST_MODE" = true ]; then
@@ -41,7 +69,11 @@ read_confirmation() {
         tty_name=$(tty < /dev/tty 2>/dev/null || true)
         case "$tty_name" in
             /dev/tty[0-9]*) ;;
-            *) fail "local console confirmation required (run from a local terminal)" ;;
+            *)
+                if ! local_console_tty >/dev/null 2>&1; then
+                    fail "local console confirmation required (run from tty2 or another text VT)"
+                fi
+                ;;
         esac
         printf 'Gentle admin: type CONFIRM to grant %s administration to this session: ' "$mode" > /dev/tty
         IFS= read -r answer < /dev/tty || answer=

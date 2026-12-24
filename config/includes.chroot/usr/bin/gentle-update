@@ -1,0 +1,3 @@
+#!/bin/sh
+# User-facing update CLI; privileged channels run through the admin broker or root.
+exec /usr/lib/gentle/gentle-update "$@"
