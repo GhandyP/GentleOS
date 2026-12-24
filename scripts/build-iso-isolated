@@ -1,9 +1,10 @@
 #!/bin/sh
-# Isolated ISO build entry point:
+# Isolated ISO build entry point with crash-resumable named container:
 # - disposable builder container without --privileged (only SYS_ADMIN + mount seccomp)
 # - read-only allowlisted sources mounted under /src
 # - separate writable output directory mounted at /out
-# - no shared writable cache; build tree lives inside the disposable container
+# - no shared writable cache; build tree lives inside the named container
+# On host interruption the container and its /build tree survive; rerun resumes it.
 set -eu
 
 usage() {
@@ -18,6 +19,7 @@ cd "$root"
 
 docker=${GENTLE_DOCKER:-docker}
 builder=${GENTLE_BUILDER_IMAGE:-gentle-builder:latest}
+output=$(CDPATH= cd -P -- "$output" 2>/dev/null && pwd -P || { mkdir -p "$output"; CDPATH= cd -P -- "$output" && pwd -P; })
 
 for required in \
     auto/config \
@@ -36,20 +38,40 @@ for required in \
     }
 done
 
-mkdir -p "$output"
-name="gentle-iso-build-$$"
-exec "$docker" run --rm \
-    --cap-add SYS_ADMIN \
-    --security-opt seccomp=unconfined \
-    --security-opt apparmor=unconfined \
-    --name "$name" \
-    --volume "$root/auto:/src/auto:ro" \
-    --volume "$root/config:/src/config:ro" \
-    --volume "$root/build/gentle-payload.lock:/src/build/gentle-payload.lock:ro" \
-    --volume "$root/build/gentle-payload.tree:/src/build/gentle-payload.tree:ro" \
-    --volume "$root/build/gentle-artifacts.lock:/src/build/gentle-artifacts.lock:ro" \
-    --volume "$root/build/gentle-runtime:/src/build/gentle-runtime:ro" \
-    --volume "$root/scripts:/src/scripts:ro" \
-    --volume "$output:/out" \
-    --workdir / \
-    "$builder" bash -c 'set -eu; mkdir -p /build /tmp/gentle-overlay /build/config; mount -t tmpfs tmpfs /tmp/gentle-overlay; mkdir -p /tmp/gentle-overlay/upper /tmp/gentle-overlay/work; mount -t overlay overlay -o lowerdir=/src/config,upperdir=/tmp/gentle-overlay/upper,workdir=/tmp/gentle-overlay/work /build/config; cp -a /src/auto /build/auto; mkdir -p /build/build /build/scripts; cp -a /src/build/. /build/build/; cp -a /src/scripts/. /build/scripts/; cd /build; scripts/verify-gentle-artifacts --check-staged; echo PAYLOAD_VERIFIED; scripts/build-iso; cp -p live-image-amd64.hybrid.iso /out/; cp -p binary/live/filesystem.packages /out/'
+name="gentle-iso-build-$(printf '%s' "$output" | sha256sum | cut -c1-12)"
+
+container_state=$("$docker" inspect -f '{{.State.Status}}' "$name" 2>/dev/null || true)
+if [ "$container_state" = "running" ]; then
+    printf 'build-iso-isolated: container %s is already running\n' "$name" >&2
+    exit 1
+fi
+
+if [ -n "$container_state" ]; then
+    printf 'build-iso-isolated: resuming stopped container %s\n' "$name" >&2
+    rc=0
+    "$docker" start -a "$name" || rc=$?
+else
+    rc=0
+    "$docker" run --name "$name" \
+        --cap-add SYS_ADMIN \
+        --security-opt seccomp=unconfined \
+        --security-opt apparmor=unconfined \
+        --volume "$root/auto:/src/auto:ro" \
+        --volume "$root/config:/src/config:ro" \
+        --volume "$root/build/gentle-payload.lock:/src/build/gentle-payload.lock:ro" \
+        --volume "$root/build/gentle-payload.tree:/src/build/gentle-payload.tree:ro" \
+        --volume "$root/build/gentle-artifacts.lock:/src/build/gentle-artifacts.lock:ro" \
+        --volume "$root/build/gentle-runtime:/src/build/gentle-runtime:ro" \
+        --volume "$root/scripts:/src/scripts:ro" \
+        --volume "$output:/out" \
+        --workdir / \
+        "$builder" bash -c 'set -eu; mkdir -p /build /tmp/gentle-overlay /build/config; if ! mountpoint -q /tmp/gentle-overlay; then mount -t tmpfs tmpfs /tmp/gentle-overlay; fi; mkdir -p /tmp/gentle-overlay/upper /tmp/gentle-overlay/work; if ! mountpoint -q /build/config; then mount -t overlay overlay -o lowerdir=/src/config,upperdir=/tmp/gentle-overlay/upper,workdir=/tmp/gentle-overlay/work /build/config; fi; if [ ! -e /build/.gentle-prepared ]; then cp -a /src/auto /build/auto; mkdir -p /build/build /build/scripts; cp -a /src/build/. /build/build/; cp -a /src/scripts/. /build/scripts/; : > /build/.gentle-prepared; fi; cd /build; scripts/verify-gentle-artifacts --check-staged; echo PAYLOAD_VERIFIED; scripts/build-iso; cp -p live-image-amd64.hybrid.iso /out/; cp -p binary/live/filesystem.packages /out/' || rc=$?
+fi
+
+if [ "$rc" -eq 0 ]; then
+    "$docker" rm "$name" >/dev/null 2>&1 || true
+    printf 'build-iso-isolated: ISO written to %s/live-image-amd64.hybrid.iso\n' "$output"
+    exit 0
+fi
+printf 'build-iso-isolated: build failed; container %s kept for diagnosis/resume\n' "$name" >&2
+exit "$rc"

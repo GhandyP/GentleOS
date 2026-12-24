@@ -10,27 +10,61 @@ usage() {
 
 [ "$#" -eq 1 ] || usage
 case "$1" in ''|/*) output=$1 ;; *) output=$PWD/$1 ;; esac
-[ ! -e "$output" ] || { printf '%s\n' "build-all: output directory already exists: $1" >&2; exit 1; }
 
 root=$(CDPATH= cd -P -- "${0%/*}/.." && pwd -P)
 cd "$root"
 
-if [ -n "$(git status --porcelain --untracked-files=all)" ]; then
-    printf '%s\n' 'build-all: working tree is not clean; commit or remove changes first' >&2
-    exit 1
+resuming=false
+if [ -e "$output" ]; then
+    [ -f "$output/.build-incomplete" ] || { printf '%s\n' "build-all: output directory already exists: $1" >&2; exit 1; }
+    resuming=true
+fi
+
+status=$(git status --porcelain --untracked-files=all)
+if [ -n "$status" ]; then
+    rel=${output#"$root"/}
+    bad=$(printf '%s\n' "$status" | awk -v rel="$rel" '$1=="??" && index($2, rel "/")==1 {next} {print}')
+    if [ -n "$bad" ]; then
+        printf '%s\n' 'build-all: working tree is not clean; commit or remove changes first' >&2
+        exit 1
+    fi
 fi
 
 docker=${GENTLE_DOCKER:-docker}
 builder=${GENTLE_BUILDER_IMAGE:-gentle-builder:latest}
 commit=$(git rev-parse HEAD)
-mkdir -p "$output/manifests"
+if [ "$resuming" = true ]; then
+    recorded=$(sed -n 's/^source_commit=//p' "$output/.build-incomplete")
+    [ "$recorded" = "$commit" ] || {
+        printf 'build-all: cannot resume output from commit %s with current commit %s\n' "$recorded" "$commit" >&2
+        exit 1
+    }
+else
+    mkdir -p "$output/manifests"
+    printf 'source_commit=%s\n' "$commit" > "$output/.build-incomplete"
+fi
 start_iso=$(date +%s)
 
-./scripts/build-iso-isolated "$output" > "$output/iso-build.log" 2>&1
+if [ "$resuming" = true ] && [ -f "$output/.iso-done" ] && \
+   [ -f "$output/live-image-amd64.hybrid.iso" ] && \
+   [ "$(cat "$output/.iso-done")" = "$(sha256sum "$output/live-image-amd64.hybrid.iso" | cut -d' ' -f1)" ]; then
+    printf 'build-all: reusing completed ISO from %s\n' "$output" >&2
+else
+    if [ "$resuming" = true ]; then
+        ./scripts/build-iso-isolated "$output" >> "$output/iso-build.log" 2>&1
+    else
+        ./scripts/build-iso-isolated "$output" > "$output/iso-build.log" 2>&1
+    fi
+    sha256sum "$output/live-image-amd64.hybrid.iso" | cut -d' ' -f1 > "$output/.iso-done"
+fi
 end_iso=$(date +%s)
 
 docker_image="debian-gentle:runtime-${commit%"${commit#????????????}"}"
-"$docker" build -f container/Dockerfile -t "$docker_image" . > "$output/docker-build.log" 2>&1
+if [ "$resuming" = true ]; then
+    "$docker" build -f container/Dockerfile -t "$docker_image" . >> "$output/docker-build.log" 2>&1
+else
+    "$docker" build -f container/Dockerfile -t "$docker_image" . > "$output/docker-build.log" 2>&1
+fi
 image_id=$("$docker" image inspect "$docker_image" --format '{{.Id}}')
 image_size=$("$docker" image inspect "$docker_image" --format '{{.Size}}')
 "$docker" save "$docker_image" | gzip -n > "$output/debian-gentle-runtime.tar.gz"
@@ -126,5 +160,6 @@ PY
     cd "$output"
     sha256sum live-image-amd64.hybrid.iso debian-gentle-runtime.tar.gz > SHA256SUMS
 )
+rm -f "$output/.build-incomplete"
 printf 'build-all: ISO %s (%s bytes, %ss), Docker %s, total %ss, output %s\n' \
     "$iso_sha" "$iso_size" "$((end_iso - start_iso))" "$image_id" "$((end_all - start_iso))" "$output"
