@@ -28,8 +28,8 @@ The same verified Gentle stack is also packaged as a **minimal Docker runtime** 
 
 | Format | Purpose | State |
 |---|---|---|
-| **Live ISO** (`amd64`, BIOS + UEFI) | Boot directly into Gentle Shell GPUI on real or virtual hardware | Built and qualified as v3 (`5fb2f416…`); v4 build in progress |
-| **Docker runtime image** | Run Gentle Shell GPUI on an existing Wayland host with a persistent `/data` volume | Image built and smoke-tested; portable archive exported; real Wayland window test pending |
+| **Live ISO** (`amd64`, BIOS + UEFI) | Boot directly into Gentle Shell GPUI on real or virtual hardware | Built and qualified as v5 (`916dd7f4…`); full acceptance items pending |
+| **Docker runtime image** | Run Gentle Shell GPUI on an existing Wayland host with a persistent `/data` volume | Image/archive built and smoke-tested; real Wayland window test pending |
 
 Large artifacts are intentionally **not** committed to Git. They are built reproducibly from pinned inputs and published separately with checksums.
 
@@ -80,7 +80,7 @@ flowchart LR
 GentleOS starts in **ordinary mode**. Gentle and GPUI run unprivileged.
 
 - Raising the ceiling requires a **local console confirmation** (`CONFIRM` on a virtual terminal), not a GPUI pseudo-terminal.
-- `gentle-admin grant once` permits one administrative action and is consumed atomically.
+- `gentle-admin grant once` permits one administrative action and is consumed atomically. From tty2 the prompt works through sudo’s pty; graphical tty7/pseudo-terminals are rejected.
 - `gentle-admin grant full` delegates full Linux administration until explicitly revoked or the session ends.
 - `gentle-admin revoke` lowers the ceiling and stops managed privileged jobs.
 - Logout through greetd drops the grant via PAM; reboot clears `/run`.
@@ -141,11 +141,11 @@ See [build](docs/build.md) and [isolated builder](scripts/build-iso-isolated).
 qemu-system-x86_64 -enable-kvm -machine q35 -cpu host -m 3072 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=OVMF_VARS.fd \
-  -drive file=dist/v3/live-image-amd64.hybrid.iso,media=cdrom,readonly=on \
+  -drive file=dist/v5/live-image-amd64.hybrid.iso,media=cdrom,readonly=on \
   -boot d -device virtio-vga
 ```
 
-Expected: UEFI boot into Gentle Shell GPUI as `user`, no graphical login, onboarding reports Node/Gentle checks, `npm --version` works, and `sudo -n id` asks for a password. Evidence for the qualified v3 artifact is recorded in the [ODD feature log](odd/tasks/debian-gentle-build-first.md); generated artifacts stay outside Git.
+Expected: UEFI boot into Gentle Shell GPUI as `user`, no graphical login, onboarding reports 2 of 4 ready (Node/npm check), `npm --version` works, and `sudo -n id` asks for a password. On tty2, `gentle-admin grant once` works with local `CONFIRM`, and `gentle-update` can verify/apply/rollback a `gpui` bundle through the admin broker. Evidence for the qualified v5 artifact is recorded in the [ODD feature log](odd/tasks/debian-gentle-build-first.md); generated artifacts stay outside Git.
 
 ---
 
@@ -155,12 +155,12 @@ GentleOS is in **v0.3 preview / build-first qualification**. Real progress is tr
 
 | Area | Status |
 |---|---|
-| Live autologin, no silent sudo, npm, recovery supervisor | Verified in QEMU on ISO v3 |
+| Live autologin, no silent sudo, npm, recovery supervisor | Verified in QEMU on ISO v3 and v5 |
 | Full staged Gentle tree verification | Verified: 25,533 entries, hashes, modes and symlinks |
-| Session admin broker | Implemented and unit-tested; runtime check on ISO v4 pending |
-| Independent updates and rollback | Implemented and unit-tested; runtime check on ISO v4 pending |
+| Session admin broker | Verified in QEMU on ISO v5: ordinary denial, once consumed, full grant, revoke |
+| Independent updates and rollback | Verified in QEMU on ISO v5 for `gpui` verify/apply/rollback; Debian APT channel unit-tested |
 | Docker runtime with npm + actionable display error | Built, exported and smoke-tested; real Wayland window pending |
-| Isolated clean build (`build-all`) | Implemented; v4 clean build in progress |
+| Isolated clean build (`build-all`) | ISO v5 built from clean sources with isolated builder; repeatability diff pending |
 | Real hardware / USB qualification | Pending explicit USB write authorization |
 | Installed-system runtime | Pending; ISO has no disk installer yet |
 
