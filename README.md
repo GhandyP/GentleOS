@@ -160,7 +160,7 @@ GentleOS is in **v0.3 preview / build-first qualification**. Real progress is tr
 | Session admin broker | Verified in QEMU on ISO v5: ordinary denial, once consumed, full grant, revoke |
 | Independent updates and rollback | Verified in QEMU on ISO v5 for `gpui` verify/apply/rollback; Debian APT channel unit-tested |
 | Docker runtime with npm + actionable display error | Built, exported and smoke-tested; real Wayland window pending |
-| Isolated clean build (`build-all`) | ISO v5 built from clean sources with isolated builder; repeatability diff pending |
+| Isolated clean build (`build-all`) | ISO v5 built from clean sources; v6 repeat confirmed identical manifests/image ID and booted in QEMU; binary digests differ from timestamps |
 | Real hardware / USB qualification | Pending explicit USB write authorization |
 | Installed-system runtime | Pending; ISO has no disk installer yet |
 
