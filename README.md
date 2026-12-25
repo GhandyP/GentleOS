@@ -119,6 +119,20 @@ The launcher mounts only the Wayland socket and a data directory at `/data`, run
 
 See [Docker runtime](docs/docker-runtime.md).
 
+### Download and verify
+
+Prebuilt **v0.4.0-preview (ISO v8)** assets are attached to the [GitHub release](https://github.com/GhandyP/GentleOS/releases/tag/v0.4.0-preview):
+
+- `live-image-amd64.hybrid.iso` — 854,589,440 bytes, SHA-256 `7f3d5da18ccc4ffe060e4d6867933abce0fc2cacd87b0b5eb7ec7ee6e446e1aa`
+- `debian-gentle-runtime.tar.gz` — 506,107,966 bytes, SHA-256 `8648189ff3926df115798de3586d929f2025d7401541ee69ad661ae5fce686fa`
+- `SHA256SUMS`, `SBOM.json`, `build-metadata.json`, `qemu-report.md` and QEMU evidence screenshots
+
+```sh
+sha256sum -c SHA256SUMS
+```
+
+The Docker archive loads with `docker load -i debian-gentle-runtime.tar.gz`; see [Docker runtime](docs/docker-runtime.md).
+
 ### Build from source
 
 All builds run in a disposable builder container, never on the host package manager.
@@ -145,13 +159,13 @@ qemu-system-x86_64 -enable-kvm -machine q35 -cpu host -m 3072 -smp 2 \
   -boot d -device virtio-vga
 ```
 
-Expected: UEFI boot into Gentle Shell GPUI as `user`, no graphical login, onboarding reports 2 of 4 ready (Node/npm check), `npm --version` works, integrated terminal/agent works, built-in browser opens HTTPS, Engram memory survives an agent/daemon restart, and `sudo -n id` asks for a password. The Labwc rule maximizes only `dev.gentle-shell.gpui`. On tty2, `gentle-admin grant once` works with local `CONFIRM`, and `gentle-update` can verify/apply/rollback a `gpui` bundle through the admin broker. Evidence for the qualified v5 artifact is recorded in the [ODD feature log](odd/tasks/debian-gentle-build-first.md); generated artifacts stay outside Git.
+Expected: UEFI boot into Gentle Shell GPUI as `user`, no graphical login, onboarding reports 2 of 4 ready (Node/npm check), `npm --version` works, integrated terminal/agent works, built-in browser opens HTTPS, Engram memory survives an agent/daemon restart, and `sudo -n id` asks for a password. The Labwc rule maximizes only `dev.gentle-shell.gpui`. On tty2, `gentle-admin grant once` works with local `CONFIRM`, and `gentle-update` can verify/apply/rollback a `gpui` bundle through the admin broker. Evidence for the qualified v8 artifact is recorded in the [ODD feature log](odd/tasks/debian-gentle-build-first.md) and [QEMU report](https://github.com/GhandyP/GentleOS/releases/download/v0.4.0-preview/qemu-report.md); generated artifacts stay outside Git.
 
 ---
 
 ## Current status
 
-GentleOS is in **v0.3 preview / build-first qualification**. Real progress is tracked in [the ODD feature record](odd/tasks/debian-gentle-build-first.md).
+GentleOS is in **v0.4 preview / build-first qualification**. Real progress is tracked in [the ODD feature record](odd/tasks/debian-gentle-build-first.md).
 
 | Area | Status |
 |---|---|
