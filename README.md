@@ -2,7 +2,7 @@
 
 **A minimal Debian 13 Live system that boots straight into Gentle Shell GPUI — with Gentle AI and Engram ready, and everything else one terminal command away.**
 
-![Status](https://img.shields.io/badge/status-v0.3%20preview-blue)
+![Status](https://img.shields.io/badge/status-v0.4%20preview-blue)
 ![Base](https://img.shields.io/badge/base-Debian%2013%20trixie-A80030)
 ![Arch](https://img.shields.io/badge/arch-amd64-555)
 ![Session](https://img.shields.io/badge/session-Labwc%20%2B%20GPUI-7c3aed)
@@ -28,7 +28,7 @@ The same verified Gentle stack is also packaged as a **minimal Docker runtime** 
 
 | Format | Purpose | State |
 |---|---|---|
-| **Live ISO** (`amd64`, BIOS + UEFI) | Boot directly into Gentle Shell GPUI on real or virtual hardware | Built and qualified as v5 (`916dd7f4…`); full acceptance items pending |
+| **Live ISO** (`amd64`, BIOS + UEFI) | Boot directly into Gentle Shell GPUI on real or virtual hardware | Built and qualified as v8 (`7f3d5da1…`): terminal/agent, browser, Engram across restarts, second window with foot, session admin broker and APT via terminal verified in QEMU |
 | **Docker runtime image** | Run Gentle Shell GPUI on an existing Wayland host with a persistent `/data` volume | Image/archive verified; visible window rendered on Sway headless Wayland; missing-display path verified |
 
 Large artifacts are intentionally **not** committed to Git. They are built reproducibly from pinned inputs and published separately with checksums.
@@ -141,11 +141,11 @@ See [build](docs/build.md) and [isolated builder](scripts/build-iso-isolated).
 qemu-system-x86_64 -enable-kvm -machine q35 -cpu host -m 3072 -smp 2 \
   -drive if=pflash,format=raw,readonly=on,file=/usr/share/OVMF/OVMF_CODE_4M.fd \
   -drive if=pflash,format=raw,file=OVMF_VARS.fd \
-  -drive file=dist/v5/live-image-amd64.hybrid.iso,media=cdrom,readonly=on \
+  -drive file=dist/v8/live-image-amd64.hybrid.iso,media=cdrom,readonly=on \
   -boot d -device virtio-vga
 ```
 
-Expected: UEFI boot into Gentle Shell GPUI as `user`, no graphical login, onboarding reports 2 of 4 ready (Node/npm check), `npm --version` works, and `sudo -n id` asks for a password. On tty2, `gentle-admin grant once` works with local `CONFIRM`, and `gentle-update` can verify/apply/rollback a `gpui` bundle through the admin broker. Evidence for the qualified v5 artifact is recorded in the [ODD feature log](odd/tasks/debian-gentle-build-first.md); generated artifacts stay outside Git.
+Expected: UEFI boot into Gentle Shell GPUI as `user`, no graphical login, onboarding reports 2 of 4 ready (Node/npm check), `npm --version` works, integrated terminal/agent works, built-in browser opens HTTPS, Engram memory survives an agent/daemon restart, and `sudo -n id` asks for a password. The Labwc rule maximizes only `dev.gentle-shell.gpui`. On tty2, `gentle-admin grant once` works with local `CONFIRM`, and `gentle-update` can verify/apply/rollback a `gpui` bundle through the admin broker. Evidence for the qualified v5 artifact is recorded in the [ODD feature log](odd/tasks/debian-gentle-build-first.md); generated artifacts stay outside Git.
 
 ---
 
@@ -155,12 +155,12 @@ GentleOS is in **v0.3 preview / build-first qualification**. Real progress is tr
 
 | Area | Status |
 |---|---|
-| Live autologin, no silent sudo, npm, recovery supervisor | Verified in QEMU on ISO v3 and v5 |
+| Live autologin, no silent sudo, npm, terminal/agent, browser, Engram restart, second window (foot), recovery supervisor | Verified in QEMU on ISO v8 (v3/v5 prior evidence; digest-specific) |
 | Full staged Gentle tree verification | Verified: 25,533 entries, hashes, modes and symlinks |
-| Session admin broker | Verified in QEMU on ISO v5: ordinary denial, once consumed, full grant, revoke |
+| Session admin broker | Verified in QEMU on ISO v8: full grant + APT install foot via terminal; v5 verified ordinary denial, once consumed, full grant, revoke |
 | Independent updates and rollback | Verified in QEMU on ISO v5 for `gpui` verify/apply/rollback; Debian APT channel unit-tested |
 | Docker runtime with npm + actionable display error | Built, exported, smoke-tested and rendered a visible Gentle Shell window on Sway headless Wayland |
-| Isolated clean build (`build-all`) | ISO v5 built from clean sources; v6 repeat confirmed identical manifests/image ID and booted in QEMU; binary digests differ from timestamps |
+| Isolated clean build (`build-all`) | ISO v8 built from clean sources; v6 repeat confirmed identical manifests/image ID; v7/v8 verified in QEMU by exact digest |
 | Real hardware / USB qualification | Pending explicit USB write authorization |
 | Installed-system runtime | Pending; ISO has no disk installer yet |
 
