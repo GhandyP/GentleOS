@@ -1,6 +1,7 @@
 """Verify the Labwc launch and bounded GPUI supervision contract without a compositor."""
 
 import os
+import xml.etree.ElementTree as ET
 from pathlib import Path
 import subprocess
 import tempfile
@@ -10,6 +11,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 AUTOSTART = ROOT / "config/includes.chroot/etc/skel/.config/labwc/autostart"
 SUPERVISOR = ROOT / "config/includes.chroot/usr/lib/gentle/start-gpui"
+RC_XML = ROOT / "config/includes.chroot/etc/skel/.config/labwc/rc.xml"
 
 
 class LabwcAutostartTest(unittest.TestCase):
@@ -45,6 +47,20 @@ class LabwcAutostartTest(unittest.TestCase):
 
     def test_autostart_delegates_to_the_supervisor(self):
         self.assertIn("exec /usr/lib/gentle/start-gpui", AUTOSTART.read_text())
+
+    def test_labwc_maximizes_only_the_observed_gpui_app_id(self):
+        root = ET.parse(RC_XML).getroot()
+        self.assertEqual(root.tag, "labwc_config")
+        rules = root.findall("./windowRules/windowRule")
+        self.assertEqual(len(rules), 1)
+        rule = rules[0]
+        self.assertEqual(rule.get("identifier"), "dev.gentle-shell.gpui")
+        actions = rule.findall("./action")
+        self.assertEqual(len(actions), 1)
+        self.assertEqual(actions[0].get("name"), "Maximize")
+        self.assertEqual(actions[0].get("direction"), "both")
+        for attr in ("title", "type", "sandboxEngine", "sandboxAppId"):
+            self.assertIsNone(rule.get(attr))
 
 
 class GpuiSupervisorTest(unittest.TestCase):
