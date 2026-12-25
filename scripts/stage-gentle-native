@@ -26,6 +26,12 @@ LAYOUT = {
     'gentle-ai': ('gentle-ai_{v}_linux_amd64.tar.gz', 'gentle-ai'),
     'gentle-pi': ('gentle-pi-{v}.tgz', 'package/package.json'),
 }
+# Additional verified members not named after the artifact itself.
+EXTRA_MEMBERS = {
+    'gentle-shell-gpui': {
+        'gentle-shell-server': 'gentle-shell-gpui-{v}/gentle-shell-server',
+    },
+}
 DESTINATION = Path('config/includes.chroot/opt/gentle/bin')
 VERSION = re.compile(r'[0-9]+\.[0-9]+\.[0-9]+(?:[-+][A-Za-z0-9.+-]+)?')
 
@@ -157,8 +163,7 @@ def verified_archive(directory, name, pin):
     return data
 
 
-def exact_member(name, version, archive):
-    member = LAYOUT[name][1].format(v=version)
+def exact_member(name, member, archive):
     try:
         with tarfile.open(fileobj=io.BytesIO(archive), mode='r:*') as tar:
             matches = [entry for entry in tar if entry.name == member]
@@ -176,15 +181,23 @@ def validated_payload(root, archives):
     # Hold the actual verified bytes so the tar reader never reopens archive paths.
     inputs = {name: verified_archive(archives, name, pins[name]) for name in LAYOUT}
     pi = npm_metadata(root, pins['gentle-pi'])
-    manifest = json_object(exact_member('gentle-pi', pi['version'], inputs.pop('gentle-pi')),
+    manifest = json_object(exact_member('gentle-pi', 'package/package.json', inputs.pop('gentle-pi')),
                            'gentle-pi: package/package.json')
     if (manifest.get('name') != 'gentle-pi' or
             manifest.get('bin') != {'gentle-shell': 'bin/gentle-shell.mjs'} or
             any(manifest.get(key) != pi.get(key) for key in (
                 'version', 'bin', 'engines', 'dependencies', 'peerDependencies', 'peerDependenciesMeta'))):
         raise InvalidInput('gentle-pi: package/package.json does not match npm metadata')
-    return {name: exact_member(name, pins[name]['version'], inputs.pop(name))
-            for name in LAYOUT if name != 'gentle-pi'}
+    payload = {}
+    for name in LAYOUT:
+        if name == 'gentle-pi':
+            continue
+        version = pins[name]['version']
+        payload[name] = exact_member(name, LAYOUT[name][1].format(v=version), inputs[name])
+        for dest, template in EXTRA_MEMBERS.get(name, {}).items():
+            payload[dest] = exact_member(name, template.format(v=version), inputs[name])
+        inputs.pop(name)
+    return payload
 
 
 def check_output_path(root):

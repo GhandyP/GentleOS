@@ -53,6 +53,7 @@ class NativeStagingTest(unittest.TestCase):
         self.lock = {'format': 1, 'architecture': 'amd64', 'artifacts': {}}
         self.payloads = {name: name.encode() + b' fixture\0\n' for name in MEMBERS
                          if name != 'gentle-pi'}
+        self.payloads['gentle-shell-server'] = b'gentle-shell-server fixture\0\n'
         self.pi = {'name': 'gentle-pi', 'version': VERSION,
                    'bin': {'gentle-shell': 'bin/gentle-shell.mjs'},
                    'engines': {'node': '^22.19.0 || >=23.6.0'}}
@@ -62,8 +63,12 @@ class NativeStagingTest(unittest.TestCase):
                 url = f'https://registry.npmjs.org/gentle-pi/-/{archive}'
             self.lock['artifacts'][name] = {'version': VERSION, 'url': url}
             data = json.dumps(self.pi).encode() if name == 'gentle-pi' else self.payloads[name]
-            self.write_archive(name, [(member, data), ('other/' + Path(member).name, b'decoy'),
-                                      ('../../not-staged', b'unrelated')])
+            entries = [(member, data), ('other/' + Path(member).name, b'decoy'),
+                       ('../../not-staged', b'unrelated')]
+            if name == 'gentle-shell-gpui':
+                entries.append(('gentle-shell-gpui-1.2.3/gentle-shell-server',
+                                self.payloads['gentle-shell-server']))
+            self.write_archive(name, entries)
         pin = self.lock['artifacts']['gentle-pi']
         package = {'name': 'fixture-runtime', 'version': '0.0.0', 'private': True,
                    'dependencies': {'gentle-pi': VERSION}}

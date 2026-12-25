@@ -2,6 +2,7 @@
 f opt/gentle/bin/engram 6b0142921ff3496e32561835c7645acbf61e8e49467976469f0b5b1153935a0c 0755
 f opt/gentle/bin/gentle-ai df026d27dd354d8622a6ce247775bd779610390d13f3efabf7d2549920c96e00 0755
 f opt/gentle/bin/gentle-shell-gpui a38946b6986653e8cd16c1393ada99d583233235b476e8f92352a7fc7812b6c0 0755
+f opt/gentle/bin/gentle-shell-server f8c498d15c168c21319a0113878eb8b39d793b178ed2c6e0851ff7fce55925bc 0755
 f opt/gentle/bin/node 20cde0b1c49e2e26eb1807a4db216f18b015dd4c94e7a04fcab6b1bbaed35ec7 0755
 f opt/gentle/lib/node_modules/npm/.npmrc e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855 0644
 f opt/gentle/lib/node_modules/npm/LICENSE 7610d223851f421d315df5e77974f1c68a04b97e02060e5bbbcf13d95e3ca257 0644
