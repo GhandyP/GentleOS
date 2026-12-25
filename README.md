@@ -29,7 +29,7 @@ The same verified Gentle stack is also packaged as a **minimal Docker runtime** 
 | Format | Purpose | State |
 |---|---|---|
 | **Live ISO** (`amd64`, BIOS + UEFI) | Boot directly into Gentle Shell GPUI on real or virtual hardware | Built and qualified as v5 (`916dd7f4…`); full acceptance items pending |
-| **Docker runtime image** | Run Gentle Shell GPUI on an existing Wayland host with a persistent `/data` volume | Image/archive built and smoke-tested; real Wayland window test pending |
+| **Docker runtime image** | Run Gentle Shell GPUI on an existing Wayland host with a persistent `/data` volume | Image/archive verified; visible window rendered on Sway headless Wayland; missing-display path verified |
 
 Large artifacts are intentionally **not** committed to Git. They are built reproducibly from pinned inputs and published separately with checksums.
 
@@ -159,7 +159,7 @@ GentleOS is in **v0.3 preview / build-first qualification**. Real progress is tr
 | Full staged Gentle tree verification | Verified: 25,533 entries, hashes, modes and symlinks |
 | Session admin broker | Verified in QEMU on ISO v5: ordinary denial, once consumed, full grant, revoke |
 | Independent updates and rollback | Verified in QEMU on ISO v5 for `gpui` verify/apply/rollback; Debian APT channel unit-tested |
-| Docker runtime with npm + actionable display error | Built, exported and smoke-tested; real Wayland window pending |
+| Docker runtime with npm + actionable display error | Built, exported, smoke-tested and rendered a visible Gentle Shell window on Sway headless Wayland |
 | Isolated clean build (`build-all`) | ISO v5 built from clean sources; v6 repeat confirmed identical manifests/image ID and booted in QEMU; binary digests differ from timestamps |
 | Real hardware / USB qualification | Pending explicit USB write authorization |
 | Installed-system runtime | Pending; ISO has no disk installer yet |
